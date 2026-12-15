@@ -11,7 +11,6 @@ import {
 import { useToolkitStore } from './store/useToolkitStore.js';
 import { FloatingOverlayCard } from './components/FloatingOverlayCard.js';
 import { SettingsPanel } from './components/SettingsPanel.js';
-import { StashRailCalibrator } from './components/StashRailOverlay.js';
 import { PluginErrorBoundary } from './components/PluginErrorBoundary.js';
 import { RENDERER_PLUGINS } from './plugins/index.js';
 import { cn } from './lib/utils.js';
@@ -74,7 +73,14 @@ export function App() {
     });
   }, [plugins]);
 
-  const regexPluginEnabled = enabledPlugins.some((p) => p.id === 'regex-builder');
+  // Calibration is owned by the enabled plugin that declares a calibration overlay (the regex
+  // plugin's Stash Rail calibrator); when none is enabled, calibration ends.
+  const calibrationPlugin = enabledPlugins.find((desc) => desc.CalibrationOverlayComponent) ?? null;
+  const CalibrationOverlay = calibrationPlugin?.CalibrationOverlayComponent ?? null;
+  useEffect(() => {
+    if (stashCalibrating && !CalibrationOverlay) setStashCalibrating(false);
+  }, [stashCalibrating, CalibrationOverlay, setStashCalibrating]);
+
   const activePlugin = enabledPlugins.find((p) => p.id === activeTab) ?? null;
 
   const hasPendingUpdate =
@@ -150,13 +156,13 @@ export function App() {
         }}
         className="relative h-full w-full bg-transparent"
       >
-        {stashCalibrating && regexPluginEnabled ? (
+        {stashCalibrating && calibrationPlugin && CalibrationOverlay ? (
           <PluginErrorBoundary
-            pluginId="regex-builder"
-            pluginName="Stash & Vendor Regex"
+            pluginId={calibrationPlugin.id}
+            pluginName={calibrationPlugin.overlayTitle}
             onDisablePlugin={(id) => void setPluginEnabled(id, false)}
           >
-            <StashRailCalibrator />
+            <CalibrationOverlay />
           </PluginErrorBoundary>
         ) : (
           <>
@@ -400,13 +406,13 @@ export function App() {
           )}
         </AnimatePresence>
 
-        {stashCalibrating && regexPluginEnabled && (
+        {stashCalibrating && calibrationPlugin && CalibrationOverlay && (
           <PluginErrorBoundary
-            pluginId="regex-builder"
-            pluginName="Stash & Vendor Regex"
+            pluginId={calibrationPlugin.id}
+            pluginName={calibrationPlugin.overlayTitle}
             onDisablePlugin={(id) => void setPluginEnabled(id, false)}
           >
-            <StashRailCalibrator />
+            <CalibrationOverlay />
           </PluginErrorBoundary>
         )}
       </div>

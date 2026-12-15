@@ -18,17 +18,26 @@ Every renderer-to-Main call is one IPC channel, declared in three files. Name ch
    getSessionHistory(limit?: number): Promise<ZoneRun[]>;
    ```
 
-2. **Handler.** Register it inside `registerIpcHandlers()` in `apps/desktop/src/main/index.ts`
-   with `handleIpc`, which adds timing and error logging in dev builds. Treat every argument as
-   untrusted input, and refuse work for a disabled plugin:
+2. **Handler.** Register it in the channel area's module under `apps/desktop/src/main/ipc/`. A
+   new area gets its own `ipc/<area>.ts` exporting `register<Area>Handlers(ctx)`, called from
+   `registerIpcHandlers` in `ipc/index.ts`. The module gets `handleIpc` from
+   {js:obj}`createHandleIpc`, which adds timing and error logging in dev builds, and reaches the
+   registry, SQLite, services, and window only through the {js:obj}`MainContext` it is given
+   (never through module-level variables). Treat every argument as untrusted input, and refuse
+   work for a disabled plugin:
 
    ```ts
-   handleIpc('sessionTracker:getHistory', async (_ev, limit?: number) => {
-     if (!pluginRegistry?.isEnabled('session-tracker')) return [];
-     const max = Number.isInteger(limit) && limit! > 0 ? Math.min(limit!, 200) : 50;
-     const history = localDb?.getJson<ZoneRun[]>('plugin:session-tracker:history') ?? [];
-     return history.slice(0, max);
-   });
+   // apps/desktop/src/main/ipc/session-tracker.ts
+   export function registerSessionTrackerHandlers(ctx: MainContext): void {
+     const handleIpc = createHandleIpc(ctx);
+
+     handleIpc('sessionTracker:getHistory', async (_ev, limit?: number) => {
+       if (!ctx.registry.isEnabled('session-tracker')) return [];
+       const max = Number.isInteger(limit) && limit! > 0 ? Math.min(limit!, 200) : 50;
+       const history = ctx.localDb.getJson<ZoneRun[]>('plugin:session-tracker:history') ?? [];
+       return history.slice(0, max);
+     });
+   }
    ```
 
 3. **Bridge.** Expose it on `api` in `apps/desktop/src/preload/index.ts`:
@@ -40,26 +49,31 @@ Every renderer-to-Main call is one IPC channel, declared in three files. Name ch
 The renderer then calls `window.poetoolkit.getSessionHistory()` with full typing. For
 Main-to-renderer pushes, follow the `on*` pattern in the preload (subscribe with
 `ipcRenderer.on`, return an unsubscribe function) and send with
-`mainWindow.webContents.send('event:<name>', payload)`.
+{js:obj}`sendToRenderer` (`sendToRenderer(ctx, 'event:<name>', payload)`), which skips the send
+when the window is gone.
 
 ## Persist state and cache HTTP calls
 
-Use the Main process's {js:obj}`LocalSqliteStore` (`localDb`); never write separate JSON files or
-add a native database addon.
+Use the Main process's {js:obj}`LocalSqliteStore` (`ctx.localDb`); never write separate JSON
+files or add a native database addon.
 
 ```ts
 // Permanent JSON state. Namespace keys with your plugin ID.
-localDb.setJson('plugin:session-tracker:history', runs);
-const runs = localDb.getJson<ZoneRun[]>('plugin:session-tracker:history') ?? [];
+ctx.localDb.setJson('plugin:session-tracker:history', runs);
+const runs = ctx.localDb.getJson<ZoneRun[]>('plugin:session-tracker:history') ?? [];
 
 // TTL cache in front of any external API (protects rate limits, works offline).
 const key = `session-tracker:lookup:${query.toLowerCase()}`;
-const cached = localDb.getCachedApi<LookupResult>(key);
+const cached = ctx.localDb.getCachedApi<LookupResult>(key);
 if (cached) return cached;
 const fresh = await fetchLookup(query);
-localDb.setCachedApi(key, 'session-tracker', fresh, 15 * 60_000); // 15 minutes
+ctx.localDb.setCachedApi(key, 'session-tracker', fresh, 15 * 60_000); // 15 minutes
 return fresh;
 ```
+
+Logic that more than one IPC area, the hotkeys, or the startup tasks need belongs in a
+`main/services/` module as a function that takes the context first, for example
+`syncStashWithSqliteCache(ctx, accountName, force)`.
 
 `getJson` does not validate what it returns. If stored data crosses a version boundary, parse it
 with a Zod schema before use.
@@ -70,10 +84,13 @@ send {js:obj}`POETOOLKIT_USER_AGENT`. Requests to GGG must go through a
 
 ## React to game events in Main
 
-`nativeBridge.gameLog.onEvent` delivers every {js:obj}`GameLogEvent` in Main (the renderer
-receives the same events through `onGameLogEvent`). Guard plugin-specific reactions with
-`pluginRegistry.isEnabled(id)` and read config with `pluginRegistry.getConfig<T>(id)`; the
-regex plugin's "open on vendor dialogue" automation is the reference example.
+`ctx.nativeBridge.gameLog.onEvent` delivers every {js:obj}`GameLogEvent` in Main; the single
+subscription lives in `apps/desktop/src/main/bridge-events.ts`, which also forwards each event to
+the renderer (`onGameLogEvent`). Add Main-side reactions there. Guard plugin-specific reactions
+with `ctx.registry.isEnabled(id)` and read config with `ctx.registry.getConfig<T>(id)`. The
+regex plugin's "open on vendor dialogue" automation is the reference example for the guard and
+the overlay hand-off; it reads its toggle from the legacy `settings.vendorAutomation` mirror
+(see `legacy-settings.ts`), whereas a new plugin reads its own config.
 
 ## Add a native OS capability
 

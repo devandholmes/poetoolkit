@@ -113,6 +113,12 @@ export interface PluginManifest {
    */
   defaultHotkey?: string;
   /**
+   * Label of the plugin's entry in the system-tray menu. Clicking it does the same as pressing
+   * the plugin's hotkey, so the entry exists only when `hotkeyAction` is set, and is greyed out
+   * while the plugin is disabled. Defaults to {@link PluginManifest.name}.
+   */
+  trayLabel?: string;
+  /**
    * IDs of plugins that must be enabled before this plugin can be enabled.
    *
    * Dependencies are initialized first; disabling a dependency cascade-disables this plugin.

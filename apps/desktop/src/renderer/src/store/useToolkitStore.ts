@@ -422,11 +422,9 @@ export const useToolkitStore = create<ToolkitState>((set, get) => ({
         const fallbackTab: ToolModuleId = currentIsDisabledPlugin
           ? ((plugins.find((p) => p.enabled)?.manifest.id as ToolModuleId | undefined) ?? 'settings')
           : state.activeTab;
-        const regexDisabled = plugins.some((p) => p.manifest.id === 'regex-builder' && !p.enabled);
         return {
           plugins,
           activeTab: fallbackTab,
-          ...(regexDisabled ? { stashCalibrating: false } : {}),
         };
       });
     });
@@ -521,7 +519,6 @@ export const useToolkitStore = create<ToolkitState>((set, get) => ({
         plugins: res.plugins,
         settings: res.settings,
         activeTab: fallbackTab,
-        ...(pluginId === 'regex-builder' && !enabled ? { stashCalibrating: false } : {}),
       };
     });
     const target = res.plugins.find((p) => p.manifest.id === pluginId);

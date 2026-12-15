@@ -39,6 +39,7 @@ const CONTRACT_FILES = [
   'packages/core/src/overlay/layout.ts',
   'packages/native-os/src/interfaces.ts',
   'apps/desktop/src/renderer/src/plugins/types.ts',
+  'apps/desktop/src/main/context.ts',
 ];
 const isContractFile = (file) => CONTRACT_FILES.some((p) => file.startsWith(p));
 

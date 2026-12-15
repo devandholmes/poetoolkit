@@ -66,7 +66,19 @@ poetoolkit/
 │       ├── client-log-watcher.ts
 │       └── league-detector.ts
 ├── apps/desktop/src/
-│   ├── main/              # index.ts (bootstrap, IPC, hotkeys, tray), ipc-contract.ts, updater, settings
+│   ├── main/
+│   │   ├── index.ts       # App lifecycle: whenReady → bootstrap, shutdown cleanup
+│   │   ├── bootstrap.ts   # Startup order; builds the MainContext
+│   │   ├── context.ts     # MainContext: the explicit host context every module receives
+│   │   ├── ipc/           # handle-ipc.ts + one register…Handlers(ctx) per channel area
+│   │   ├── services/      # Economy, leagues, stash, account detection, startup tasks
+│   │   ├── hotkeys.ts     # Manifest-derived hotkey registration and dispatch
+│   │   ├── tray.ts        # Tray icon; plugin entries generated from manifests
+│   │   ├── bridge-events.ts   # Overlay status and Client.txt events → renderer
+│   │   ├── window.ts      # Hardened overlay BrowserWindow
+│   │   ├── legacy-settings.ts # regex-builder config ↔ legacy settings mirror
+│   │   ├── diagnostics.ts # Smoke test and screenshot capture runs
+│   │   └── ipc-contract.ts, settings-store.ts, updater.ts, debug-logger.ts
 │   ├── preload/           # contextBridge → window.poetoolkit
 │   └── renderer/src/
 │       ├── App.tsx        # HUD / interactive / companion host shell
@@ -131,9 +143,34 @@ Every rejection is a {js:obj}`PluginRegistryError` with a stable code; see
 
 ## Execution lifecycle
 
+### The Main process
+
+`apps/desktop/src/main/index.ts` only wires the Electron app lifecycle: it calls `bootstrap()`
+once Electron is ready and releases the long-lived resources on `window-all-closed` and
+`will-quit`. Everything else is split into modules that never keep module-level mutable state.
+Instead, `bootstrap.ts` builds one {js:obj}`MainContext` (the plugin registry, settings store,
+`LocalSqliteStore`, native bridge, network {js:obj}`MainServices`, dev logger, mutable
+{js:obj}`MainRuntimeState`, and a main-window getter) and passes it to each module:
+
+| Module | Receives `ctx` to |
+| :--- | :--- |
+| `ipc/<area>.ts` | Register one channel area with `register<Area>Handlers(ctx)`, each handler through {js:obj}`HandleIpc` from {js:obj}`createHandleIpc`. Areas: `app`, `plugins`, `settings` (with `leagues:*`), `storage`, `updater`, `system` (with `actions:*`), `overlay`, `market`, `regex`, `stash`, `codex` (with `wiki:*`). |
+| `services/*.ts` | Share economy, league, stash, and account logic between IPC handlers, hotkeys, and startup tasks. |
+| `hotkeys.ts` | Register hotkeys with {js:obj}`resolveHotkeyBindings` and dispatch actions. |
+| `tray.ts` | Build the tray menu: host entries plus one entry per hotkey-owning plugin, labelled `manifest.trayLabel`. |
+| `bridge-events.ts` | Forward overlay status and `Client.txt` events to the renderer and react to them. |
+
+Plugin toggles and hotkey changes reach the hotkey and tray modules through
+`ctx.registerHotkeys()` and `ctx.refreshTrayMenu()`, so the IPC handlers do not import them.
+
+The generic plugin IPC handlers name no plugin. One legacy coupling remains, isolated in
+`legacy-settings.ts`: the `regex-builder` config is mirrored into `settings.vendorAutomation`
+and `settings.stashSearch`, because Main, several renderer components, and
+`RegexBuilderPanel` (which writes two of those fields directly) still read the legacy fields.
+
 ### Startup
 
-`apps/desktop/src/main/index.ts` boots in this order:
+`apps/desktop/src/main/bootstrap.ts` boots in this order:
 
 1. Create the dev logger (on in development, off in packaged builds) and, when packaged, the
    Content-Security-Policy header hook.
@@ -141,16 +178,18 @@ Every rejection is a {js:obj}`PluginRegistryError` with a stable code; see
 3. Open {js:obj}`LocalSqliteStore` (`<userData>/poetoolkit.sqlite`, WAL), prune expired API
    cache rows, and load settings (SQLite `kv_state` with a `settings.json` mirror).
 4. {js:obj}`createDefaultPluginRegistry`, then {js:obj}`PluginRegistry.initializeAll` with
-   `settings.plugins`; persist the result with {js:obj}`PluginRegistry.exportPersistedStates`
-   and forward every {js:obj}`PluginRegistry.onChange` to the renderer as
-   `event:pluginsChanged`.
+   `settings.plugins` (mirrored plugins are seeded from their legacy settings fields); persist
+   the result with {js:obj}`PluginRegistry.exportPersistedStates` and forward every
+   {js:obj}`PluginRegistry.onChange` to the renderer as `event:pluginsChanged`.
 5. Construct the network services (poe.ninja, Trade2, public stash, wiki, updater) on Electron
-   `net.fetch` and hydrate them from SQLite caches.
-6. Register IPC handlers, create the window and tray, subscribe to `Client.txt` events.
+   `net.fetch`, assemble the {js:obj}`MainContext`, and hydrate the services from SQLite caches.
+6. Register IPC handlers, create the window and tray, subscribe to overlay status and
+   `Client.txt` events.
 7. Attach the overlay to the `Path of Exile 2` window, start the input adapter, and register
    hotkeys with {js:obj}`resolveHotkeyBindings`.
-8. Start tailing `Client.txt` and, once the renderer has loaded, run background startup tasks
-   (league detection, stale-stash sync).
+8. Start tailing `Client.txt`, then run background startup tasks (league detection, account
+   detection or stale-stash sync, expired Trade2 registries, the throttled update check). The
+   smoke test and screenshot capture runs (`diagnostics.ts`) replace this step and exit when done.
 
 The renderer calls {js:obj}`ToolkitState.initialize <ToolkitState>`, which fetches
 {js:obj}`InitialAppState` over `app:getInitialState` and subscribes to every `on*` event of
@@ -179,7 +218,8 @@ sequenceDiagram
 
 ### Hotkey to panel
 
-1. The input adapter fires a logical action from {js:obj}`HotkeyAction`.
+1. The input adapter (or a tray menu entry) fires a logical action from {js:obj}`HotkeyAction`;
+   `hotkeys.ts` handles both.
 2. Main looks up the owning plugin with {js:obj}`findPluginByHotkeyAction`. If it is disabled,
    Main sends a toast instead.
 3. Built-in special cases run (price check copies the hovered item and parses it); any other

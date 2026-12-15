@@ -29,6 +29,7 @@ Declared on {js:obj}`RendererPluginDescriptor` and mounted by the host shell, ea
 | `SettingsTabComponent` | Settings tab, only while enabled | {js:obj}`RendererPluginSettingsProps` |
 | `HudWidgetComponent` | Over the game in `hud-passthrough` mode, while enabled | none |
 | `OverlayBackdropWidgetComponent` | In HUD, interactive, and Companion modes, while enabled | none |
+| `CalibrationOverlayComponent` | While the store's `stashCalibrating` flag is set, while enabled; replaces the floating cards in interactive mode | none |
 
 ## Events from Main to the renderer
 

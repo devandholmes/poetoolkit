@@ -52,6 +52,13 @@ describe('built-in plugin wiring', () => {
     expect([...owners.keys()].sort()).toEqual(pluginActions.sort());
   });
 
+  it('labels the tray entry of every plugin that owns a hotkey', () => {
+    for (const { manifest } of BUILTIN_PLUGINS) {
+      if (!manifest.hotkeyAction) continue;
+      expect(manifest.trayLabel?.trim(), `${manifest.id}: trayLabel`).toBeTruthy();
+    }
+  });
+
   it('validates every default config against its schema', () => {
     for (const plugin of BUILTIN_PLUGINS) {
       expect(plugin.configSchema.safeParse(plugin.defaultConfig).success, plugin.manifest.id).toBe(
