@@ -1,3 +1,8 @@
+/**
+ * Windows browser detection and launching with an `http(s)`-only allow-list.
+ *
+ * @module
+ */
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
@@ -13,9 +18,13 @@ interface BrowserCandidateSpec {
   paths: string[];
 }
 
+/** Injectable side effects of {@link WindowsBrowserLauncherAdapter}, for tests. */
 export interface BrowserLauncherDeps {
+  /** File-existence check (default `fs.existsSync`). */
   existsSync?: (p: string) => boolean;
+  /** Launches a detached browser process (default `child_process.spawn` + `unref`). */
   spawnDetached?: (exe: string, args: string[]) => void;
+  /** Environment used to resolve `ProgramFiles` and `LOCALAPPDATA` (default `process.env`). */
   env?: Record<string, string | undefined>;
 }
 
@@ -28,6 +37,11 @@ function defaultSpawnDetached(exe: string, args: string[]): void {
   child.unref();
 }
 
+/**
+ * Whether a URL may be opened externally: only `https:` and `http:` are allowed.
+ *
+ * @param url - Candidate URL.
+ */
 export function isAllowedWebUrl(url: string): boolean {
   try {
     const parsed = new URL(url);

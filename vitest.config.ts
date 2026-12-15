@@ -9,7 +9,8 @@ export default defineConfig({
     },
   },
   test: {
-    include: ['packages/*/src/**/*.test.ts'],
+    // docs/examples holds the tutorial plugin; testing it keeps the plugin guide honest.
+    include: ['packages/*/src/**/*.test.ts', 'docs/examples/**/*.test.ts'],
     environment: 'node',
     coverage: {
       provider: 'v8',

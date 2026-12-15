@@ -1,3 +1,20 @@
+/**
+ * Floating overlay panel geometry: anchor presets, default and limit tables per panel, and the
+ * viewport-clamping layout engine used by `FloatingOverlayCard`.
+ *
+ * @module
+ */
+import type { BuiltinPluginId } from '../plugins/types.js';
+
+/**
+ * Where a floating overlay card is placed relative to the game.
+ *
+ * - `right-of-cursor` / `left-of-cursor` — next to the cursor position captured with the hotkey.
+ * - `left-of-inventory` — just left of PoE 2's right-side Inventory panel.
+ * - `right-of-stash` — just right of the left-side Stash / Vendor panel and its tab list.
+ * - `center` — centered in the game viewport.
+ * - `custom` — the exact position the user last dragged the card to.
+ */
 export type OverlayAnchorPreset =
   | 'right-of-cursor'
   | 'left-of-cursor'
@@ -6,28 +23,50 @@ export type OverlayAnchorPreset =
   | 'center'
   | 'custom';
 
-export type OverlayPanelId = 'price-check' | 'regex-builder' | 'item-lookup' | 'settings';
+/**
+ * ID of a floating overlay panel: one per built-in plugin, plus the host's `settings` panel.
+ *
+ * Derived from {@link BuiltinPluginId}; {@link DEFAULT_PANEL_LAYOUTS} and
+ * {@link PANEL_SIZE_LIMITS} are typed `Record<OverlayPanelId, ...>`, so the compiler demands an
+ * entry in both whenever a plugin ID is added.
+ */
+export type OverlayPanelId = BuiltinPluginId | 'settings';
 
+/** Memorized placement and size of one floating panel. */
 export interface PanelLayoutConfig {
+  /** Placement strategy. */
   anchor: OverlayAnchorPreset;
+  /** Left edge in overlay pixels; only used by the `custom` anchor. */
   x?: number;
+  /** Top edge in overlay pixels; only used by the `custom` anchor. */
   y?: number;
+  /** Requested width in pixels (clamped by {@link PANEL_SIZE_LIMITS}). */
   width: number;
+  /** Requested height in pixels (clamped by {@link PANEL_SIZE_LIMITS}). */
   height: number;
 }
 
+/** Size of the overlay viewport (the game window's client area) in pixels. */
 export interface ViewportSize {
+  /** Width in pixels. */
   width: number;
+  /** Height in pixels. */
   height: number;
 }
 
+/** Final on-screen rectangle of a panel, produced by {@link computePanelRect}. */
 export interface ComputedPanelRect {
+  /** Left edge in overlay pixels. */
   x: number;
+  /** Top edge in overlay pixels. */
   y: number;
+  /** Clamped width in pixels. */
   width: number;
+  /** Clamped height in pixels. */
   height: number;
 }
 
+/** Anchor presets with the labels and descriptions shown in Settings → Panel Layouts. */
 export const OVERLAY_ANCHOR_OPTIONS: Array<{
   id: OverlayAnchorPreset;
   label: string;
@@ -41,6 +80,7 @@ export const OVERLAY_ANCHOR_OPTIONS: Array<{
   { id: 'custom', label: 'Custom (Memorized)', description: 'Remembers your exact dragged position' },
 ];
 
+/** Layout every panel starts with on a fresh install (and after "Reset layouts"). */
 export const DEFAULT_PANEL_LAYOUTS: Record<OverlayPanelId, PanelLayoutConfig> = {
   'price-check': {
     anchor: 'right-of-cursor',
@@ -64,6 +104,7 @@ export const DEFAULT_PANEL_LAYOUTS: Record<OverlayPanelId, PanelLayoutConfig> = 
   },
 };
 
+/** Minimum and maximum size of each panel, enforced by {@link computePanelRect}. */
 export const PANEL_SIZE_LIMITS: Record<
   OverlayPanelId,
   { minWidth: number; minHeight: number; maxWidth: number; maxHeight: number }
@@ -90,6 +131,18 @@ export function estimatePoE2SidePanelWidth(viewport: ViewportSize): number {
 /**
  * Computes clamped, viewport-safe `{ x, y, width, height }` coordinates for a floating overlay
  * container according to its saved anchor preset, custom dragged position, and cursor anchor.
+ *
+ * The size is clamped to the panel's {@link PANEL_SIZE_LIMITS} and to the viewport minus
+ * `margin` on each side; the position is then clamped so the whole card stays on screen.
+ *
+ * @param options - Layout inputs.
+ * @param options.panelId - Which panel is being placed (selects its size limits).
+ * @param options.layout - The panel's memorized layout.
+ * @param options.viewport - Current overlay viewport size.
+ * @param options.cursorAnchor - Cursor position captured when the hotkey fired, used by the
+ *   cursor-relative anchors; `null`/absent falls back to a top-centered position.
+ * @param options.margin - Minimum distance from the viewport edges in pixels (default `16`).
+ * @returns The rectangle to render the panel at.
  */
 export function computePanelRect(options: {
   panelId: OverlayPanelId;

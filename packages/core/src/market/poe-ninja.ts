@@ -1,14 +1,24 @@
+/**
+ * poe.ninja PoE 2 economy client and the injectable `fetch` contract used by every network
+ * service in `@poetoolkit/core`.
+ *
+ * @module
+ */
 import { POETOOLKIT_USER_AGENT } from '../version.js';
 import type { ParsedItem } from '../types/item.js';
 
+/** Minimal `fetch` `Response` surface, so services can run on Electron `net.fetch`, Node, or a test stub. */
 export interface FetchResponseLike {
   ok: boolean;
   status: number;
   headers: { get(name: string): string | null };
+  /** Parses the body as JSON. */
   json(): Promise<unknown>;
+  /** Reads the body as text. */
   text(): Promise<string>;
 }
 
+/** Minimal `fetch` signature injected into every network service in `@poetoolkit/core`. */
 export type FetchLike = (
   url: string,
   init?: {
@@ -18,6 +28,7 @@ export type FetchLike = (
   },
 ) => Promise<FetchResponseLike>;
 
+/** Price of one currency item, unique, or other tradable, as reported by poe.ninja. */
 export interface EconomyPriceEntry {
   id: string;
   name: string;
@@ -34,6 +45,7 @@ export interface EconomyPriceEntry {
   source: 'poe.ninja' | 'fallback';
 }
 
+/** Summary of the loaded economy data for one league. */
 export interface EconomySnapshot {
   league: string;
   updatedAtMs: number;
@@ -125,6 +137,13 @@ interface NinjaStashItemResponse {
   }>;
 }
 
+/**
+ * Loads and indexes poe.ninja PoE 2 prices (currency exchange and unique/stash categories).
+ *
+ * Starts with bundled reference prices so lookups never fail offline; {@link PoeNinjaEconomyService.refresh}
+ * replaces them with live data when poe.ninja is reachable. The Main process caches the result in
+ * SQLite for 15 minutes ({@link PoeNinjaEconomyService.exportCache} / {@link PoeNinjaEconomyService.hydrateCache}).
+ */
 export class PoeNinjaEconomyService {
   private entriesByKey = new Map<string, EconomyPriceEntry>();
   private snapshot: EconomySnapshot = {
@@ -134,6 +153,7 @@ export class PoeNinjaEconomyService {
     source: 'fallback',
   };
 
+  /** @param fetcher - HTTP client used for poe.ninja requests. */
   constructor(private readonly fetcher: FetchLike) {
     this.seedFallback();
   }
@@ -153,6 +173,15 @@ export class PoeNinjaEconomyService {
     };
   }
 
+  /**
+   * Downloads every exchange and stash category for a league and swaps in the new prices.
+   *
+   * If nothing could be fetched, the previous prices stay in place and the snapshot reports
+   * `source: 'fallback'` with an `error`.
+   *
+   * @param league - Trade league name (blank means `Standard`).
+   * @returns The new snapshot.
+   */
   async refresh(league: string): Promise<EconomySnapshot> {
     const cleanLeague = league.trim() || 'Standard';
     const nextMap = new Map<string, EconomyPriceEntry>();
@@ -307,6 +336,7 @@ export class PoeNinjaEconomyService {
     return this.snapshot;
   }
 
+  /** Returns the summary of the currently loaded prices. */
   getSnapshot(): EconomySnapshot {
     return this.snapshot;
   }
@@ -341,12 +371,23 @@ export class PoeNinjaEconomyService {
     return this.entriesByKey.size > 0;
   }
 
+  /**
+   * Finds a price by item name (case- and punctuation-insensitive).
+   *
+   * @param name - Item name, for example `Divine Orb`.
+   */
   lookupByName(name: string): EconomyPriceEntry | undefined {
     const key = normalizeKey(name);
     if (!key) return undefined;
     return this.entriesByKey.get(key);
   }
 
+  /**
+   * Finds the instant price of a parsed item by name, then base type. Rare and Magic items have
+   * no instant price (their value depends on affixes) and return `undefined`.
+   *
+   * @param item - Parsed item.
+   */
   lookupItem(item: ParsedItem): EconomyPriceEntry | undefined {
     if (item.rarity === 'Rare' || item.rarity === 'Magic') {
       return undefined;
@@ -354,6 +395,12 @@ export class PoeNinjaEconomyService {
     return this.lookupByName(item.name) ?? this.lookupByName(item.baseType);
   }
 
+  /**
+   * Searches loaded prices by name or category, prefix matches first, then by divine value.
+   *
+   * @param query - Search text; empty returns the first `limit` entries.
+   * @param limit - Maximum results.
+   */
   searchEntries(query: string, limit = 25): EconomyPriceEntry[] {
     const q = normalizeKey(query);
     const all = Array.from(this.entriesByKey.values());

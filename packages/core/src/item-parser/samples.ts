@@ -1,3 +1,9 @@
+/**
+ * Sample PoE 2 clipboard items for demos and parser tests.
+ *
+ * @module
+ */
+/** A sample clipboard item used by the Price Check panel's demo picker and by tests. */
 export interface SampleItemPreset {
   id: string;
   label: string;
@@ -5,6 +11,7 @@ export interface SampleItemPreset {
   clipboardText: string;
 }
 
+/** Representative PoE 2 clipboard copies (rares, uniques, currency, waystones) in standard and advanced formats. */
 export const POE2_SAMPLE_ITEMS: SampleItemPreset[] = [
   {
     id: 'rare-dualstring-bow',

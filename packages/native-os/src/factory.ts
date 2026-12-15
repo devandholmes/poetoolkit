@@ -1,3 +1,8 @@
+/**
+ * Chooses the adapter bundle for the current operating system.
+ *
+ * @module
+ */
 import { IncrementalClientLogWatcher } from './client-log-watcher.js';
 import type { INativeOSBridge, PlatformId } from './interfaces.js';
 import {
@@ -11,6 +16,7 @@ import { WindowsInputHookAdapter } from './windows/input-adapter.js';
 import { WindowsOverlayWindowAdapter } from './windows/overlay-adapter.js';
 import { WindowsPlatformPaths } from './windows/paths.js';
 
+/** Narrows `process.platform` to a {@link PlatformId}. */
 export function detectPlatform(): PlatformId {
   if (process.platform === 'win32') return 'win32';
   if (process.platform === 'linux') return 'linux';

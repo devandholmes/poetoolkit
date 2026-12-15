@@ -1,10 +1,21 @@
+/**
+ * PoE 2 stash/vendor search-expression compiler: numeric thresholds, include/exclude terms,
+ * the 250-character budget, and a local matcher that mimics the game's search.
+ *
+ * @module
+ */
+/** Maximum length PoE 2 accepts in a stash or vendor search box. */
 export const POE2_REGEX_MAX_LENGTH = 250;
 
+/** Grouping of a saved regex preset in the preset library. */
 export type RegexCategory = 'waystones' | 'tablets' | 'vendor-stash' | 'custom';
 
+/** Which in-game search box a preset is meant for. */
 export type RegexTargetMode = 'stash' | 'vendor' | 'both';
 
+/** A compiled search expression with its length budget against {@link POE2_REGEX_MAX_LENGTH}. */
 export interface CompiledRegexResult {
+  /** The expression to paste into the game. */
   regex: string;
   length: number;
   maxLength: number;
@@ -14,6 +25,7 @@ export interface CompiledRegexResult {
   excludeCount: number;
 }
 
+/** A user-saved search expression (persisted in `AppSettings.savedRegexPresets`). */
 export interface SavedRegexPreset {
   id: string;
   name: string;

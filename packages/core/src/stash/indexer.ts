@@ -1,11 +1,20 @@
+/**
+ * Public stash indexing and local search: sync public tabs through Trade2, evaluate a search
+ * expression against the cached items, and map matching tabs to rows of the in-game tab list
+ * (the Stash Rail).
+ *
+ * @module
+ */
 import { POETOOLKIT_USER_AGENT } from '../version.js';
 import { GggDynamicRateLimiter, type RateLimitSnapshot } from '../market/rate-limiter.js';
 import type { FetchLike } from '../market/poe-ninja.js';
 import { stripPoeMarkup } from '../market/trade2-client.js';
 import { testPoE2RegexMatch } from '../regex/compiler.js';
 
+/** Where a stash snapshot came from. */
 export type StashIndexSource = 'trade2-public' | 'oauth-private' | 'local-snapshot' | 'none';
 
+/** One stash item, indexed for instant local regex matching. */
 export interface IndexedStashItem {
   id: string;
   tabName: string;
@@ -21,6 +30,10 @@ export interface IndexedStashItem {
   priceText?: string;
 }
 
+/**
+ * An indexed snapshot of a player's public stash tabs for one league, cached in SQLite and
+ * searched locally with no network requests.
+ */
 export interface StashSyncSnapshot {
   source: StashIndexSource;
   accountName: string;
@@ -34,6 +47,7 @@ export interface StashSyncSnapshot {
   error?: string;
 }
 
+/** Inputs of {@link IStashIndexProvider.syncStash}. */
 export interface StashSyncRequest {
   accountName: string;
   league: string;
@@ -50,9 +64,19 @@ export interface StashSyncRequest {
  */
 export interface IStashIndexProvider {
   readonly providerId: 'trade2-public' | 'oauth-private';
+  /**
+   * Fetches and indexes the account's stash items.
+   *
+   * @param req - Account, league, and item cap.
+   * @returns The snapshot; failures are reported in `error` (and `requiresBrowserAuth`) rather than thrown.
+   */
   syncStash(req: StashSyncRequest): Promise<StashSyncSnapshot>;
 }
 
+/**
+ * Where PoE 2's pinned stash-tab list sits on screen, as fractions of the game viewport. The
+ * Stash Rail draws its match arrows from this.
+ */
 export interface StashRailCalibration {
   /** Normalized left edge of the pinned right-side stash dropdown (0..1) */
   xPct: number;
@@ -68,6 +92,7 @@ export interface StashRailCalibration {
   arrowSide: 'right' | 'left';
 }
 
+/** Calibration that fits the default PoE 2 UI at 16:9; users fine-tune it in the calibrator. */
 export const DEFAULT_STASH_RAIL_CALIBRATION: StashRailCalibration = {
   xPct: 0.354,
   yPct: 0.0855,
@@ -77,6 +102,7 @@ export const DEFAULT_STASH_RAIL_CALIBRATION: StashRailCalibration = {
   arrowSide: 'right',
 };
 
+/** Matches of a search expression within one stash tab. */
 export interface StashTabMatch {
   tabName: string;
   /** Index inside user's ordered stash tab list, or -1 if not present in tabOrder */
@@ -87,6 +113,7 @@ export interface StashTabMatch {
   sampleItems: string[];
 }
 
+/** Result of {@link evaluateRegexAgainstStash}: matches grouped by tab, mapped to visible rows. */
 export interface StashRegexEvaluation {
   regex: string;
   totalMatches: number;
@@ -97,6 +124,7 @@ export interface StashRegexEvaluation {
   error?: string;
 }
 
+/** Shape of one entry returned by GGG's Trade2 fetch endpoint (only the fields the indexer reads). */
 export interface RawTrade2StashEntry {
   id?: string;
   listing?: {
@@ -629,10 +657,18 @@ export class Trade2PublicStashProvider implements IStashIndexProvider {
     this.rateLimiter = rateLimiter ?? new GggDynamicRateLimiter({ safetyBufferMs: 180 });
   }
 
+  /** Returns the live rate-limit state of this provider. */
   getRateLimitSnapshot(): RateLimitSnapshot {
     return this.rateLimiter.getSnapshot();
   }
 
+  /**
+   * Indexes the account's public tabs through Trade2 search + fetch, capped at
+   * `maxItems` (10-250, default 180) to stay gentle on rate limits.
+   *
+   * @param req - Account (`Name#1234`), league, and item cap.
+   * @returns The snapshot; a missing account or required login is reported in the result.
+   */
   async syncStash(req: StashSyncRequest): Promise<StashSyncSnapshot> {
     const accountName = req.accountName.trim();
     const league = req.league.trim() || 'Standard';

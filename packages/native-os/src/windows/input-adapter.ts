@@ -1,3 +1,10 @@
+/**
+ * Windows hotkeys (`uiohook-napi`, falling back to Electron `globalShortcut`) and the two
+ * single-action inputs: hovered-item copy and ToS-validated text dispatch with frame-spaced key
+ * toggles and guaranteed clipboard restoration.
+ *
+ * @module
+ */
 import { isPoEItemClipboard, validateSingleActionChatCommand } from '@poetoolkit/core';
 import type {
   ClipboardLike,
@@ -8,6 +15,7 @@ import type {
   NativeDebugCallback,
 } from '../interfaces.js';
 
+/** Keyboard event delivered by `uiohook-napi`. */
 export interface UiohookKeyEvent {
   keycode: number;
   ctrlKey: boolean;
@@ -16,6 +24,7 @@ export interface UiohookKeyEvent {
   metaKey: boolean;
 }
 
+/** Structural type of the optional `uiohook-napi` module, so tests can inject a fake. */
 export interface UiohookModuleLike {
   uIOhook: {
     start(): void;
@@ -32,6 +41,13 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+/**
+ * Parses an Electron accelerator (`Ctrl+Shift+D`) into a `uiohook` keycode and modifier flags.
+ *
+ * @param accelerator - Accelerator string.
+ * @param keyMap - `UiohookKey` name-to-keycode table.
+ * @returns The keycode and modifiers, or `null` when the key is unknown.
+ */
 export function parseAccelerator(
   accelerator: string,
   keyMap: Record<string, number>,

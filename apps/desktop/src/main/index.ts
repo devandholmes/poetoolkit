@@ -17,12 +17,14 @@ import {
   Tray,
 } from 'electron';
 import {
+  BUILTIN_PLUGINS,
   buildLinksForItem,
   createDefaultPluginRegistry,
   DEFAULT_APP_SETTINGS,
   DEFAULT_PANEL_LAYOUTS,
   DEFAULT_STARTER_REGEX_PRESETS,
   estimateItemSellPrice,
+  findPluginByHotkeyAction,
   mergePublicTabOrder,
   mergeStashTabOrder,
   parseAccountNameFromPoeHtml,
@@ -33,6 +35,7 @@ import {
   POETOOLKIT_VERSION,
   Poe2WikiClient,
   PoeNinjaEconomyService,
+  resolveHotkeyBindings,
   searchCodex,
   searchPoE2BaseItems,
   Trade2Client,
@@ -47,6 +50,7 @@ import {
   type OverlayPanelId,
   type PanelLayoutConfig,
   type ParsedItem,
+  type PluginHotkeyOwner,
   type PluginPersistedState,
   type PluginRegistry,
   type RegexSearchPluginConfig,
@@ -54,6 +58,7 @@ import {
   type StashRailCalibration,
   type StashSearchConfig,
   type StashSyncSnapshot,
+  type ToolModuleId,
   type TradeStatEntry,
   type WikiArticleSummary,
   type WikiSearchHit,
@@ -667,23 +672,21 @@ async function syncStashWithSqliteCache(
   return snapshot;
 }
 
+/**
+ * Plugins whose manifests decide hotkey ownership: live snapshots once the registry exists,
+ * otherwise the static built-in definitions (treated as enabled).
+ */
+function hotkeyOwnerPlugins(): readonly PluginHotkeyOwner[] {
+  return pluginRegistry ? pluginRegistry.listSnapshots() : BUILTIN_PLUGINS;
+}
+
 function registerHotkeys(): void {
   if (!nativeBridge || !settingsStore) return;
-  const hk = settingsStore.get().hotkeys;
-  const isEnabled = (id: string) => (pluginRegistry ? pluginRegistry.isEnabled(id) : true);
-  const bindings: HotkeyRegistration[] = [
-    ...(isEnabled('price-check')
-      ? [{ action: 'priceCheck' as const, accelerator: hk.priceCheck, requireGameFocus: false }]
-      : []),
-    ...(isEnabled('regex-builder')
-      ? [{ action: 'regexBuilder' as const, accelerator: hk.regexBuilder, requireGameFocus: false }]
-      : []),
-    ...(isEnabled('item-lookup')
-      ? [{ action: 'itemLookup' as const, accelerator: hk.itemLookup, requireGameFocus: false }]
-      : []),
-    { action: 'toggleOverlayMode', accelerator: hk.toggleOverlayMode, requireGameFocus: false },
-    { action: 'openSettings', accelerator: hk.openSettings, requireGameFocus: false },
-  ];
+  // Plugin hotkeys come from each enabled plugin's `manifest.hotkeyAction`; host hotkeys are appended.
+  const bindings: HotkeyRegistration[] = resolveHotkeyBindings(
+    settingsStore.get().hotkeys,
+    hotkeyOwnerPlugins(),
+  ).map(({ action, accelerator }) => ({ action, accelerator, requireGameFocus: false }));
 
   nativeBridge.input.setBindings(bindings, (action) => {
     void handleHotkeyAction(action);
@@ -715,13 +718,7 @@ async function handleHotkeyAction(action: LogicalHotkeyAction): Promise<void> {
 
   // Respect runtime plugin enable/disable state for feature hotkeys
   const requiredPluginId =
-    action === 'priceCheck'
-      ? 'price-check'
-      : action === 'regexBuilder'
-        ? 'regex-builder'
-        : action === 'itemLookup'
-          ? 'item-lookup'
-          : null;
+    findPluginByHotkeyAction(hotkeyOwnerPlugins(), action)?.manifest.id ?? null;
   if (requiredPluginId && pluginRegistry && !pluginRegistry.isEnabled(requiredPluginId)) {
     mainWindow.webContents.send('event:hotkeyTriggered', {
       action,
@@ -751,12 +748,11 @@ async function handleHotkeyAction(action: LogicalHotkeyAction): Promise<void> {
       capturedItem: captured,
       anchorPoint,
     };
-  } else if (action === 'regexBuilder') {
-    payload = { action, activeModule: 'regex-builder', anchorPoint };
-  } else if (action === 'itemLookup') {
-    payload = { action, activeModule: 'item-lookup', anchorPoint };
   } else if (action === 'openSettings') {
     payload = { action, activeModule: 'settings', anchorPoint };
+  } else if (requiredPluginId) {
+    // Any other plugin-owned hotkey opens that plugin's panel (its manifest id is its module id).
+    payload = { action, activeModule: requiredPluginId as ToolModuleId, anchorPoint };
   }
 
   mainWindow.webContents.send('event:hotkeyTriggered', payload);

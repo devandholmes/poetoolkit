@@ -1,3 +1,11 @@
+/**
+ * `@poetoolkit/core` — pure TypeScript domain logic and the plugin system.
+ *
+ * This package has **zero** Electron, `node:*`, or OS-specific imports, so everything in it runs
+ * unchanged in Vitest, the Electron Main process, and the renderer bundle.
+ *
+ * @packageDocumentation
+ */
 export * from './version.js';
 export * from './types/item.js';
 export * from './item-parser/parser.js';
@@ -18,6 +26,9 @@ export * from './tos/guardrails.js';
 export * from './updater/github-updater.js';
 export * from './logging/debug-logger.js';
 export * from './plugins/types.js';
+export * from './plugins/errors.js';
+export * from './plugins/define.js';
+export * from './plugins/hotkeys.js';
 export * from './plugins/registry.js';
 export * from './plugins/builtins.js';
 export * from './modules/manifest.js';

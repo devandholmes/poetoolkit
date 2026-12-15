@@ -1,3 +1,8 @@
+/**
+ * poe2wiki.net (MediaWiki API) client and external guide-hub link builders.
+ *
+ * @module
+ */
 import { POETOOLKIT_USER_AGENT } from '../version.js';
 import type { FetchLike } from '../market/poe-ninja.js';
 import {
@@ -10,6 +15,7 @@ import {
   buildTrade2BrowserUrl,
 } from '../market/urls.js';
 
+/** One poe2wiki.net search result, with companion lookup links. */
 export interface WikiSearchHit {
   pageId: number;
   title: string;
@@ -19,6 +25,7 @@ export interface WikiSearchHit {
   maxrollSearchUrl: string;
 }
 
+/** Plain-text Quick Read summary of a poe2wiki.net article. */
 export interface WikiArticleSummary {
   title: string;
   extract: string;
@@ -28,6 +35,7 @@ export interface WikiArticleSummary {
   mobalyticsSearchUrl: string;
 }
 
+/** Search URLs for one query across every external guide database. */
 export interface GuideHubLinks {
   wikiSearchUrl: string;
   poe2dbSearchUrl: string;
@@ -37,6 +45,12 @@ export interface GuideHubLinks {
   tradeSearchUrl: string;
 }
 
+/**
+ * Strips tags and decodes common entities from a MediaWiki search snippet.
+ *
+ * @param rawHtml - Snippet HTML from the MediaWiki API.
+ * @returns Single-line plain text.
+ */
 export function cleanWikiHtmlSnippet(rawHtml: string): string {
   return rawHtml
     .replace(/<[^>]+>/g, '')
@@ -50,6 +64,12 @@ export function cleanWikiHtmlSnippet(rawHtml: string): string {
     .trim();
 }
 
+/**
+ * Builds the Multi-Database Hub links for a query.
+ *
+ * @param query - Search text.
+ * @param league - League used for the Trade2 link.
+ */
 export function buildGuideHubLinks(query: string, league: string): GuideHubLinks {
   const clean = query.trim();
   return {
@@ -70,8 +90,15 @@ export class Poe2WikiClient {
   private searchCache = new Map<string, { expiresAt: number; hits: WikiSearchHit[] }>();
   private summaryCache = new Map<string, { expiresAt: number; summary: WikiArticleSummary }>();
 
+  /** @param fetcher - HTTP client used for MediaWiki requests. */
   constructor(private readonly fetcher: FetchLike) {}
 
+  /**
+   * Full-text search of poe2wiki.net. Network errors return `[]` instead of throwing.
+   *
+   * @param query - Search text; fewer than 2 characters returns `[]`.
+   * @param limit - Maximum hits.
+   */
   async searchArticles(query: string, limit = 8): Promise<WikiSearchHit[]> {
     const clean = query.trim();
     if (clean.length < 2) return [];
@@ -118,6 +145,12 @@ export class Poe2WikiClient {
     }
   }
 
+  /**
+   * Fetches the plain-text intro of an article for Quick Read.
+   *
+   * @param title - Exact article title.
+   * @returns The summary, or `null` when the article does not exist or the request fails.
+   */
   async fetchArticleSummary(title: string): Promise<WikiArticleSummary | null> {
     const clean = title.trim();
     if (!clean) return null;

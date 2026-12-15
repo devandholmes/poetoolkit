@@ -1,3 +1,9 @@
+/**
+ * Incremental `Client.txt` tailer that turns PoE 2 log lines into {@link GameLogEvent}s (zone
+ * changes, vendor dialogue, whispers), surviving log rotation and truncation.
+ *
+ * @module
+ */
 import fs from 'node:fs';
 import { detectPoE2VendorNpcFromLogLine } from '@poetoolkit/core';
 import type { GameLogEvent, IGameLogWatcher } from './interfaces.js';

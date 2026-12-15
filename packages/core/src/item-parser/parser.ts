@@ -1,3 +1,9 @@
+/**
+ * Parser for PoE 2 item tooltips copied with `Ctrl+C` (standard) or `Ctrl+Alt+C` (advanced,
+ * with affix names, tiers, and roll ranges).
+ *
+ * @module
+ */
 import type {
   AffixType,
   DefenceMetrics,

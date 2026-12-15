@@ -1,3 +1,9 @@
+/**
+ * Renderer state: the Zustand store that mirrors Main over IPC and the actions React components
+ * call. Plugin components consume it through `useToolkitStore` selectors.
+ *
+ * @module
+ */
 import { create } from 'zustand';
 import {
   DEFAULT_APP_SETTINGS,
@@ -32,12 +38,14 @@ import type {
 import type { AnchorPoint, ParsedItemResponse } from '../../../main/ipc-contract.js';
 import { logUiAction, setRendererDebugLogging } from '../lib/debug-log.js';
 
+/** A transient notification shown in HUD and Companion modes. */
 export interface ToastNotice {
   id: number;
   message: string;
   tone: 'info' | 'success' | 'warn';
 }
 
+/** In-progress regex builder state, debounced to SQLite (`ui_draft:regexDraft`) so it survives restarts. */
 export interface RegexDraftState {
   target: 'stash' | 'vendor';
   category: RegexCategory;
@@ -54,6 +62,7 @@ export interface RegexDraftState {
   editingPresetId: string | null;
 }
 
+/** In-progress wiki search state, debounced to SQLite (`ui_draft:wikiSearchDraft`). */
 export interface WikiSearchDraftState {
   query: string;
   category: CodexCategory | 'All';
@@ -141,21 +150,34 @@ function mergePersistedWikiDraft(
   };
 }
 
-interface ToolkitState {
+/**
+ * Shape of the renderer's single Zustand store: state hydrated from Main over IPC plus the
+ * actions components call. Plugin components read it with selectors, e.g.
+ * `useToolkitStore((s) => s.currentZone)`.
+ */
+export interface ToolkitState {
   initialized: boolean;
   appVersion: string;
+  /** Module shown in Companion mode and in the interactive overlay. */
   activeTab: ToolModuleId;
   anchorPoint: AnchorPoint | null;
+  /** Validated host settings. */
   settings: AppSettings;
+  /** Live snapshots of every plugin (kept current by `event:pluginsChanged`). */
   plugins: PluginRuntimeSnapshot[];
+  /** Overlay mode and game attachment/focus state. */
   overlayStatus: OverlayStatus;
+  /** Latest poe.ninja economy summary. */
   economy: EconomySnapshot;
   rateLimit: RateLimitSnapshot;
   availableLeagues: string[];
   leagueDetection: LeagueDetectionResult;
   installedBrowsers: InstalledBrowser[];
+  /** Latest zone from `Client.txt`, or `null` before the first zone change. */
   currentZone: string | null;
+  /** Most recently captured or pasted item with its estimate and links. */
   parsedItemResult: ParsedItemResponse | null;
+  /** Cached public/imported stash items. */
   stashSnapshot: StashSyncSnapshot | null;
   stashSyncing: boolean;
   stashDetectingAccount: boolean;
@@ -168,14 +190,20 @@ interface ToolkitState {
   dbStats: LocalDatabaseStats | null;
   debugLoggingEnabled: boolean;
   debugLogPath: string | null;
+  /** Toast currently displayed, if any. */
   toast: ToastNotice | null;
 
   initialize: () => Promise<void>;
   setActiveTab: (tab: ToolModuleId) => void;
+  /** Enables or disables a plugin via IPC; shows a warning toast if the registry rejects it. */
   setPluginEnabled: (pluginId: string, enabled: boolean) => Promise<void>;
+  /** Validates and stores a plugin config patch via IPC; invalid patches show a warning toast. */
   updatePluginConfig: (pluginId: string, patch: Record<string, unknown>) => Promise<void>;
+  /** Resets a plugin's config to its defaults. */
   resetPluginConfig: (pluginId: string) => Promise<void>;
+  /** Whether a plugin is currently enabled. */
   isPluginEnabled: (pluginId: string) => boolean;
+  /** Returns a plugin's snapshot typed with its config, or `undefined`. */
   getPluginSnapshot: <TConfig = Record<string, unknown>>(
     pluginId: string,
   ) => PluginRuntimeSnapshot<TConfig> | undefined;
@@ -187,6 +215,7 @@ interface ToolkitState {
   rescanBrowsers: () => Promise<void>;
   refreshEconomy: () => Promise<void>;
   setOverlayMode: (mode: OverlayMode) => Promise<void>;
+  /** Returns focus to PoE 2 (back to click-through HUD mode). */
   dismissOverlayToGame: () => Promise<void>;
   parseItemText: (rawText: string) => Promise<void>;
   captureClipboardItem: () => Promise<void>;
@@ -209,6 +238,7 @@ interface ToolkitState {
   installUpdateAndRestart: () => Promise<void>;
   refreshDbStats: () => Promise<void>;
   clearApiCache: () => Promise<void>;
+  /** Shows a toast for a few seconds. */
   showToast: (message: string, tone?: 'info' | 'success' | 'warn') => void;
 }
 
@@ -249,6 +279,20 @@ function schedulePersistWikiDraft(draft: WikiSearchDraftState): void {
   }, 350);
 }
 
+/**
+ * The renderer's single Zustand store (see {@link ToolkitState}).
+ *
+ * Call `initialize()` once at startup: it hydrates from `getInitialState` and subscribes to
+ * every `window.poetoolkit.on*` event. Read state with narrow selectors so components re-render
+ * only when their slice changes.
+ *
+ * @example
+ * ```tsx
+ * const currentZone = useToolkitStore((s) => s.currentZone);
+ * const snapshot = useToolkitStore((s) => s.getPluginSnapshot<MyPluginConfig>('my-plugin'));
+ * const showToast = useToolkitStore((s) => s.showToast);
+ * ```
+ */
 export const useToolkitStore = create<ToolkitState>((set, get) => ({
   initialized: false,
   appVersion: POETOOLKIT_VERSION,

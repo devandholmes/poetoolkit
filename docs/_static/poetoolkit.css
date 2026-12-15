@@ -1,0 +1,9 @@
+/* Long TypeScript signatures wrap instead of scrolling. */
+.sig { white-space: normal; }
+dl.js > dt { overflow-wrap: anywhere; }
+.sidebar-logo { max-width: 72px; }
+
+/* Generated schema and error-code tables. */
+table.tsapi-schema td:first-child code,
+table.tsapi-errors td:first-child code { white-space: nowrap; }
+table.tsapi-schema, table.tsapi-errors { font-size: 0.9em; }

@@ -1,0 +1,72 @@
+/**
+ * Wiring invariants for built-in plugins.
+ *
+ * Adding a plugin touches a few tables that TypeScript alone cannot cross-check (hotkey
+ * defaults, schema shapes). These tests turn a half-registered plugin into a failing CI run
+ * with a message that names the missing piece.
+ */
+import { describe, expect, it } from 'vitest';
+import { HotkeyConfigSchema, PanelLayoutsSchema } from '../modules/manifest.js';
+import { DEFAULT_PANEL_LAYOUTS, PANEL_SIZE_LIMITS } from '../overlay/layout.js';
+import { POETOOLKIT_VERSION } from '../version.js';
+import { BUILTIN_PLUGINS, getBuiltinPluginManifest } from './builtins.js';
+import { definePlugin } from './define.js';
+import { HOST_HOTKEY_ACTIONS } from './hotkeys.js';
+import { PLUGIN_ID_PATTERN } from './registry.js';
+
+const hotkeyDefaults = HotkeyConfigSchema.parse({});
+
+describe('built-in plugin wiring', () => {
+  const ids = BUILTIN_PLUGINS.map((p) => p.manifest.id);
+
+  it('uses unique, valid IDs and the release version', () => {
+    expect(new Set(ids).size).toBe(ids.length);
+    for (const { manifest } of BUILTIN_PLUGINS) {
+      expect(manifest.id, `${manifest.id}: invalid ID`).toMatch(PLUGIN_ID_PATTERN);
+      expect(manifest.version, `${manifest.id}: version`).toBe(POETOOLKIT_VERSION);
+    }
+  });
+
+  it('gives every plugin (and only plugins + settings) a panel layout and size limits', () => {
+    const panelIds = [...ids, 'settings'].sort();
+    expect(Object.keys(DEFAULT_PANEL_LAYOUTS).sort()).toEqual(panelIds);
+    expect(Object.keys(PANEL_SIZE_LIMITS).sort()).toEqual(panelIds);
+    expect(Object.keys(PanelLayoutsSchema.shape).sort()).toEqual(panelIds);
+  });
+
+  it('binds each plugin hotkey to a schema key whose default matches the manifest', () => {
+    const owners = new Map<string, string>();
+    for (const { manifest } of BUILTIN_PLUGINS) {
+      if (!manifest.hotkeyAction) continue;
+      expect(owners.has(manifest.hotkeyAction), `${manifest.hotkeyAction} owned twice`).toBe(false);
+      owners.set(manifest.hotkeyAction, manifest.id);
+      expect(HOST_HOTKEY_ACTIONS).not.toContain(manifest.hotkeyAction);
+      expect(manifest.defaultHotkey, `${manifest.id}: defaultHotkey`).toBe(
+        hotkeyDefaults[manifest.hotkeyAction],
+      );
+    }
+    // Every non-host hotkey in the schema has an owner
+    const pluginActions = Object.keys(hotkeyDefaults).filter(
+      (a) => !(HOST_HOTKEY_ACTIONS as readonly string[]).includes(a),
+    );
+    expect([...owners.keys()].sort()).toEqual(pluginActions.sort());
+  });
+
+  it('validates every default config against its schema', () => {
+    for (const plugin of BUILTIN_PLUGINS) {
+      expect(plugin.configSchema.safeParse(plugin.defaultConfig).success, plugin.manifest.id).toBe(
+        true,
+      );
+    }
+  });
+
+  it('looks up built-in manifests by ID', () => {
+    expect(getBuiltinPluginManifest('price-check')?.hotkeyAction).toBe('priceCheck');
+    expect(getBuiltinPluginManifest('does-not-exist')).toBeUndefined();
+  });
+
+  it('definePlugin returns the definition unchanged', () => {
+    const def = BUILTIN_PLUGINS[0];
+    expect(definePlugin(def)).toBe(def);
+  });
+});

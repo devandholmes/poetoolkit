@@ -17,6 +17,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import {
+  getBuiltinPluginManifest,
   OVERLAY_ANCHOR_OPTIONS,
   type HotkeyConfig,
   type OverlayAnchorPreset,
@@ -28,18 +29,28 @@ import { PluginErrorBoundary } from './PluginErrorBoundary.js';
 import { cn } from '../lib/utils.js';
 import appLogoSvg from '../assets/icon.svg';
 
+/**
+ * Settings → Hotkeys rows: one per renderer plugin whose core manifest owns a `hotkeyAction`
+ * (labelled by the descriptor), followed by the host-owned hotkeys.
+ */
 const HOTKEY_ROWS: Array<{ key: keyof HotkeyConfig; label: string; pluginId?: string }> = [
-  { key: 'priceCheck', label: 'Price Check Hovered Item', pluginId: 'price-check' },
-  { key: 'regexBuilder', label: 'Open Stash & Vendor Regex', pluginId: 'regex-builder' },
-  { key: 'itemLookup', label: 'PoE 2 Wiki, Boss & Quest Search', pluginId: 'item-lookup' },
+  ...RENDERER_PLUGINS.flatMap((desc) => {
+    const action = getBuiltinPluginManifest(desc.id)?.hotkeyAction;
+    return action
+      ? [{ key: action, label: desc.hotkeyLabel ?? desc.overlayTitle, pluginId: desc.id }]
+      : [];
+  }),
   { key: 'toggleOverlayMode', label: 'Toggle HUD / Interactive' },
   { key: 'openSettings', label: 'Open Settings Menu' },
 ];
 
+/** Settings → Panel Layouts rows: one per renderer plugin, followed by the host Settings panel. */
 const PANEL_LAYOUT_ROWS: Array<{ id: OverlayPanelId; label: string; pluginId?: string }> = [
-  { id: 'price-check', label: 'Price Check Popover', pluginId: 'price-check' },
-  { id: 'regex-builder', label: 'Stash & Vendor Regex Builder', pluginId: 'regex-builder' },
-  { id: 'item-lookup', label: 'Wiki, Boss & Guide Search', pluginId: 'item-lookup' },
+  ...RENDERER_PLUGINS.map((desc) => ({
+    id: desc.panelId,
+    label: desc.layoutLabel ?? desc.overlayTitle,
+    pluginId: desc.id,
+  })),
   { id: 'settings', label: 'Settings Menu' },
 ];
 

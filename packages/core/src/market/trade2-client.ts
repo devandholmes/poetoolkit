@@ -4,6 +4,7 @@ import type { FetchLike } from './poe-ninja.js';
 import { GggDynamicRateLimiter, type RateLimitSnapshot } from './rate-limiter.js';
 import { buildTrade2BrowserUrl } from './urls.js';
 
+/** One stat from GGG's `/api/trade2/data/stats` dictionary. */
 export interface TradeStatEntry {
   id: string;
   text: string;
@@ -11,17 +12,20 @@ export interface TradeStatEntry {
   normalizedTemplate: string;
 }
 
+/** One base type from GGG's `/api/trade2/data/items` dictionary. */
 export interface TradeBaseItemEntry {
   type: string;
   groupId: string;
 }
 
+/** Result of matching a parsed name against the official base-type list. */
 export interface ResolvedBaseType {
   baseType: string;
   verified: boolean;
   category?: string;
 }
 
+/** A stat filter the user toggled in the Price Check panel for a Trade2 search. */
 export interface SelectedModFilter {
   modId: string;
   enabled: boolean;
@@ -30,6 +34,7 @@ export interface SelectedModFilter {
   tradeStatId?: string;
 }
 
+/** Inputs of {@link Trade2Client.search}. */
 export interface TradeSearchOptions {
   league: string;
   item: ParsedItem;
@@ -44,6 +49,7 @@ export interface TradeSearchOptions {
   maxResults?: number;
 }
 
+/** One modifier of a Trade2 listing, with tier and roll range when GGG provides them. */
 export interface TradeListingMod {
   text: string;
   origin: 'implicit' | 'explicit' | 'enchant' | 'rune' | 'fractured' | 'desecrated';
@@ -53,11 +59,13 @@ export interface TradeListingMod {
   rangeText?: string;
 }
 
+/** One property line (for example `Physical Damage: 20-40`) of a Trade2 listing. */
 export interface TradeListingProperty {
   name: string;
   value: string;
 }
 
+/** One Trade2 listing, flattened for display (price, seller, mods grouped by slot). */
 export interface TradeListingItem {
   id: string;
   priceAmount: number;
@@ -80,12 +88,19 @@ export interface TradeListingItem {
   otherMods: TradeListingMod[];
 }
 
+/** One league from `/api/trade2/data/leagues`. */
 export interface Trade2LeagueInfo {
   id: string;
   text: string;
   realm: string;
 }
 
+/**
+ * Outcome of a Trade2 search.
+ *
+ * When GGG requires a logged-in session, `requiresBrowserAuth` is `true` and the UI offers the
+ * visible login window instead of bypassing Cloudflare.
+ */
 export interface TradeSearchResult {
   queryId?: string;
   total: number;
@@ -242,6 +257,12 @@ function parseRawTradeModEntry(
   };
 }
 
+/**
+ * Maps a clipboard `Item Class:` value to Trade2's category filter.
+ *
+ * @param itemClass - For example `Bows` (case-insensitive).
+ * @returns The category and item group, or `{}` when unknown.
+ */
 export function mapItemClassToTrade2Category(itemClass: string): {
   category?: string;
   itemGroup?: string;
@@ -250,6 +271,12 @@ export function mapItemClassToTrade2Category(itemClass: string): {
   return entry ? { category: entry.category, itemGroup: entry.itemGroup } : {};
 }
 
+/**
+ * Rate-limited client for GGG's official PoE 2 Trade2 API: leagues, stat and base-type
+ * dictionaries, and similar-item searches with short-lived result caching.
+ *
+ * Every request goes through a {@link GggDynamicRateLimiter} fed by GGG's response headers.
+ */
 export class Trade2Client {
   private readonly rateLimiter = new GggDynamicRateLimiter();
   private statDictionary = new Map<string, TradeStatEntry[]>();
@@ -263,8 +290,10 @@ export class Trade2Client {
 
   private searchCache = new Map<string, { expiresAt: number; result: TradeSearchResult }>();
 
+  /** @param fetcher - HTTP client used for Trade2 requests. */
   constructor(private readonly fetcher: FetchLike) {}
 
+  /** Returns the live rate-limit state of this client. */
   getRateLimitSnapshot(): RateLimitSnapshot {
     return this.rateLimiter.getSnapshot();
   }

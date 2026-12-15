@@ -1,15 +1,23 @@
+/**
+ * Header-driven rate limiting for GGG's APIs, so PoEToolkit never trips a 429 penalty.
+ *
+ * @module
+ */
+/** One rule from an `X-Rate-Limit-<Rule>` header: at most `maxHits` per `periodSeconds`, else a penalty. */
 export interface RateLimitRule {
   maxHits: number;
   periodSeconds: number;
   penaltySeconds: number;
 }
 
+/** One entry from an `X-Rate-Limit-<Rule>-State` header. */
 export interface RateLimitState {
   currentHits: number;
   periodSeconds: number;
   activePenaltySeconds: number;
 }
 
+/** Live status of one rate-limit window, for display in the Price Check panel. */
 export interface RateLimitWindowStatus {
   policy: string;
   ruleName: string;
@@ -19,6 +27,7 @@ export interface RateLimitWindowStatus {
   activePenaltySeconds: number;
 }
 
+/** All rate-limit windows plus when the next request may be sent. */
 export interface RateLimitSnapshot {
   windows: RateLimitWindowStatus[];
   nextAllowedAtMs: number;
@@ -26,7 +35,9 @@ export interface RateLimitSnapshot {
   waitMs: number;
 }
 
+/** Minimal `Headers` surface (case-insensitive `get`). */
 export interface HeaderMapLike {
+  /** Returns a header value, or `null`/`undefined` when absent. */
   get(name: string): string | null | undefined;
 }
 
@@ -54,6 +65,7 @@ export class GggDynamicRateLimiter {
   private queue: Promise<void> = Promise.resolve();
   private readonly safetyBufferMs: number;
 
+  /** @param options - `safetyBufferMs` added to every computed wait (default 250 ms). */
   constructor(options?: { safetyBufferMs?: number }) {
     this.safetyBufferMs = options?.safetyBufferMs ?? 250;
   }
@@ -145,10 +157,20 @@ export class GggDynamicRateLimiter {
     }
   }
 
+  /**
+   * Milliseconds to wait before the next request is allowed.
+   *
+   * @param nowMs - Current time (injectable for tests).
+   */
   computeWaitMs(nowMs = Date.now()): number {
     return Math.max(0, this.blockedUntilMs - nowMs);
   }
 
+  /**
+   * Returns every known window with hit counts decayed to `nowMs`.
+   *
+   * @param nowMs - Current time (injectable for tests).
+   */
   getSnapshot(nowMs = Date.now()): RateLimitSnapshot {
     const waitMs = this.computeWaitMs(nowMs);
     const activeWindows: RateLimitWindowStatus[] = [];

@@ -9,10 +9,7 @@ import {
 import type { CodexCategory, WikiLookupPluginConfig } from '@poetoolkit/core';
 import { ItemLookupPanel } from '../components/ItemLookupPanel.js';
 import { useToolkitStore } from '../store/useToolkitStore.js';
-import type {
-  RendererPluginDescriptor,
-  RendererPluginSettingsProps,
-} from './types.js';
+import { defineRendererPlugin, type RendererPluginSettingsProps } from './types.js';
 
 const CATEGORY_OPTIONS: Array<CodexCategory | 'All'> = [
   'All',
@@ -210,12 +207,14 @@ function WikiLookupSettingsTab({
   );
 }
 
-export const wikiLookupRendererPlugin: RendererPluginDescriptor<WikiLookupPluginConfig> = {
+export const wikiLookupRendererPlugin = defineRendererPlugin<WikiLookupPluginConfig>({
   id: 'item-lookup',
   panelId: 'item-lookup',
   tabLabel: 'Wiki & Guides',
   overlayTitle: 'PoE 2 Wiki, Bosses & Guides',
+  hotkeyLabel: 'PoE 2 Wiki, Boss & Quest Search',
+  layoutLabel: 'Wiki, Boss & Guide Search',
   icon: BookOpen,
   PanelComponent: ItemLookupPanel,
   SettingsTabComponent: WikiLookupSettingsTab,
-};
+});

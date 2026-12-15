@@ -12,10 +12,7 @@ import { RegexBuilderPanel } from '../components/RegexBuilderPanel.js';
 import { TownVendorPresetBar } from '../components/TownVendorPresetBar.js';
 import { StashRailIndicators } from '../components/StashRailOverlay.js';
 import { useToolkitStore } from '../store/useToolkitStore.js';
-import type {
-  RendererPluginDescriptor,
-  RendererPluginSettingsProps,
-} from './types.js';
+import { defineRendererPlugin, type RendererPluginSettingsProps } from './types.js';
 
 function RegexSearchSettingsTab({
   snapshot,
@@ -245,14 +242,16 @@ function RegexSearchSettingsTab({
   );
 }
 
-export const regexSearchRendererPlugin: RendererPluginDescriptor<RegexSearchPluginConfig> = {
+export const regexSearchRendererPlugin = defineRendererPlugin<RegexSearchPluginConfig>({
   id: 'regex-builder',
   panelId: 'regex-builder',
   tabLabel: 'Regex',
   overlayTitle: 'Stash & Vendor Regex Search',
+  hotkeyLabel: 'Open Stash & Vendor Regex',
+  layoutLabel: 'Stash & Vendor Regex Builder',
   icon: Regex,
   PanelComponent: RegexBuilderPanel,
   SettingsTabComponent: RegexSearchSettingsTab,
   HudWidgetComponent: TownVendorPresetBar,
   OverlayBackdropWidgetComponent: StashRailIndicators,
-};
+});

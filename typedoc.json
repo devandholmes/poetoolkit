@@ -1,0 +1,22 @@
+{
+  "$schema": "https://typedoc.org/schema.json",
+  "entryPoints": [
+    "packages/core/src/index.ts",
+    "packages/native-os/src/index.ts",
+    "apps/desktop/src/renderer/src/plugins/types.ts",
+    "apps/desktop/src/main/ipc-contract.ts",
+    "apps/desktop/src/renderer/src/store/useToolkitStore.ts"
+  ],
+  "tsconfig": "tsconfig.docs.json",
+  "sort": ["source-order"],
+  "excludePrivate": true,
+  "excludeProtected": true,
+  "excludeInternal": true,
+  "excludeExternals": true,
+  "emit": "none",
+  "validation": {
+    "notExported": false,
+    "invalidLink": true,
+    "notDocumented": false
+  }
+}

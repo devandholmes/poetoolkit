@@ -1,3 +1,10 @@
+/**
+ * Linux and macOS stand-ins: Companion-window overlay, Electron `globalShortcut` hotkeys,
+ * portable browser launching, and XDG/macOS paths. Native drivers can replace them later behind
+ * the same interfaces without app changes.
+ *
+ * @module
+ */
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

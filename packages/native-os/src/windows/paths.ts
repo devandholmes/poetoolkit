@@ -1,3 +1,8 @@
+/**
+ * Windows file locations for PoE 2.
+ *
+ * @module
+ */
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -20,6 +25,7 @@ export function parseSteamLibraryFolders(vdfContent: string): string[] {
   return paths;
 }
 
+/** Windows locations of PoE 2's `Client.txt` (Steam and standalone installs), item filters, and config. */
 export class WindowsPlatformPaths implements IPlatformPaths {
   readonly platform = 'win32' as const;
 

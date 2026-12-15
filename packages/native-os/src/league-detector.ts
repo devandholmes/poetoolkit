@@ -1,5 +1,14 @@
+/**
+ * Detects the player's active league and account name from local game files (no network).
+ *
+ * @module
+ */
 import fs from 'node:fs';
 
+/**
+ * Outcome of league auto-detection: the league found (or `null`) and which source supplied it
+ * (game config, `Client.txt`, or the current challenge-league default).
+ */
 export interface LeagueDetectionResult {
   league: string | null;
   source: 'config-ini' | 'client-log' | 'active-challenge-default' | 'none';

@@ -1,3 +1,8 @@
+/**
+ * PoE 2 vendor hubs, vendor NPC detection from `Client.txt`, and starter search presets.
+ *
+ * @module
+ */
 import type { SavedRegexPreset } from './compiler.js';
 
 /**
@@ -40,6 +45,12 @@ export const POE2_VENDOR_NPCS = [
   'Dannig',
 ];
 
+/**
+ * Whether a zone is a town, hub, or hideout where vendors and the stash are reachable. The
+ * regex plugin shows its Town Quick Bar only in these zones.
+ *
+ * @param zoneName - Zone name from `Client.txt` (case-insensitive substring match).
+ */
 export function isPoE2VendorHubZone(zoneName: string | null | undefined): boolean {
   if (!zoneName) return false;
   const lower = zoneName.trim().toLowerCase();

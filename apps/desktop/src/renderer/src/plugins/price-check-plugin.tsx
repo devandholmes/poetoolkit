@@ -10,10 +10,7 @@ import {
 import type { PriceCheckPluginConfig } from '@poetoolkit/core';
 import { PriceCheckPanel } from '../components/PriceCheckPanel.js';
 import { useToolkitStore } from '../store/useToolkitStore.js';
-import type {
-  RendererPluginDescriptor,
-  RendererPluginSettingsProps,
-} from './types.js';
+import { defineRendererPlugin, type RendererPluginSettingsProps } from './types.js';
 
 function PriceCheckSettingsTab({
   snapshot,
@@ -233,12 +230,14 @@ function PriceCheckSettingsTab({
   );
 }
 
-export const priceCheckRendererPlugin: RendererPluginDescriptor<PriceCheckPluginConfig> = {
+export const priceCheckRendererPlugin = defineRendererPlugin<PriceCheckPluginConfig>({
   id: 'price-check',
   panelId: 'price-check',
   tabLabel: 'Price Check',
   overlayTitle: 'Price Check & Market',
+  hotkeyLabel: 'Price Check Hovered Item',
+  layoutLabel: 'Price Check Popover',
   icon: Coins,
   PanelComponent: PriceCheckPanel,
   SettingsTabComponent: PriceCheckSettingsTab,
-};
+});

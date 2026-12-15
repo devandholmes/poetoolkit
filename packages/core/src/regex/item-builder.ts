@@ -1,9 +1,16 @@
+/**
+ * The 3-step Item & Stat regex builder: pick bases, pick stats (with minimum rolls), and compile
+ * a search expression that fits PoE 2's 250-character limit.
+ *
+ * @module
+ */
 import {
   buildMinNumberRegex,
   POE2_REGEX_MAX_LENGTH,
   type CompiledRegexResult,
 } from './compiler.js';
 
+/** Equipment slot family used to group base items and recommend stats in the regex builder. */
 export type ItemSlotGroup =
   | 'sceptre'
   | 'boots'
@@ -17,20 +24,29 @@ export type ItemSlotGroup =
   | 'salvage'
   | 'all';
 
+/** A base item (or a whole slot such as "Any Boots") selectable in step 1 of the regex builder. */
 export interface PoE2BaseItemEntry {
+  /** Display name, for example `Dualstring Bow` or `Any Boots`. */
   name: string;
+  /** Slot family. */
   slot: ItemSlotGroup;
   /** Compact PoE 2 search fragment for matching this base item or slot */
   pattern: string;
   /** True for broad equipment slot filters like "Any Boots" or "Any Sceptre" */
   isSlotFilter?: boolean;
+  /** Optional helper text shown next to the entry. */
   hint?: string;
 }
 
+/** A stat selectable in step 2 of the regex builder, with the search pattern that matches it. */
 export interface StatFilterOption {
+  /** Stable ID stored in presets. */
   id: string;
+  /** Display label. */
   label: string;
+  /** Group heading in the stat picker. */
   group: string;
+  /** Tooltip text. */
   description: string;
   /** Which item slots prioritize this stat in "Recommended Stats" */
   slots: ItemSlotGroup[];
@@ -38,21 +54,29 @@ export interface StatFilterOption {
   pattern: string;
   /** Whether the user can optionally type a Min >= roll number */
   supportsMin?: boolean;
+  /** Placeholder of the minimum-value input. */
   minPlaceholder?: string;
+  /** Unit shown after the minimum-value input (for example `%`). */
   minUnit?: string;
   /** Max range hint passed to buildMinNumberRegex */
   maxNumber?: number;
   /** Builds a compact numeric threshold regex given `minRegex` (e.g. `([23][5-9]|3\d)`) */
   buildNumericPattern?: (minRegex: string) => string;
+  /** Whether picking the stat includes or excludes matching items by default. */
   defaultIntent: 'include' | 'exclude';
 }
 
+/** A stat chosen in the builder, with an optional minimum roll and include/exclude intent. */
 export interface SelectedStatRule {
+  /** ID of a {@link StatFilterOption}. */
   statId: string;
+  /** Minimum roll; compiled with {@link buildMinNumberRegex}. */
   minValue?: number;
+  /** Whether matching items are kept or filtered out. */
   intent: 'include' | 'exclude';
 }
 
+/** Inputs of {@link compileItemSearchRegex}. */
 export interface ItemRegexBuildInput {
   /** Selected base item names or slot names (combined with OR inside one block) */
   baseItems: string[];
@@ -66,6 +90,7 @@ export interface ItemRegexBuildInput {
   includeMode?: 'and' | 'or';
 }
 
+/** Bundled catalog of PoE 2 base items and slot filters for the builder's base picker. */
 export const POE2_BASE_ITEMS_CATALOG: PoE2BaseItemEntry[] = [
   // ---- Broad Equipment Slot Filters ----
   { name: 'Any Boots', slot: 'boots', pattern: 'boots|greaves|shoes|slippers|sandals|leggings|sabatons', isSlotFilter: true, hint: 'All boot bases' },
@@ -138,6 +163,7 @@ export const POE2_BASE_ITEMS_CATALOG: PoE2BaseItemEntry[] = [
   { name: 'Ornate Belt', slot: 'jewellery', pattern: 'ornate belt', hint: 'Implicit: Reduced Charm Charges' },
 ];
 
+/** Bundled catalog of stat filters with their compact search patterns. */
 export const POE2_ITEM_STATS_CATALOG: StatFilterOption[] = [
   // ---- Movement & Boots ----
   {

@@ -1,10 +1,26 @@
+/**
+ * Structured, secret-redacting dev action logger shared by Main, the plugin registry, and tests.
+ *
+ * Logging is on in development (`npm run dev`) and off in packaged builds unless opted in with
+ * `POETOOLKIT_DEBUG=1` or `--debug`; see {@link shouldEnableDebugLogging}.
+ *
+ * @module
+ */
+/** Severity of a dev action log entry. */
 export type DebugLogLevel = 'debug' | 'info' | 'warn' | 'error';
 
+/**
+ * Subsystem tag printed in brackets on every log line (for example `[PLUGIN]`).
+ *
+ * `PLUGIN` is used by the plugin registry and by `PluginHostContext.log`; renderer code usually
+ * logs under `UI` through `window.poetoolkit.logDebugAction`.
+ */
 export type DebugLogScope =
   | 'APP'
   | 'OVERLAY'
   | 'INPUT'
   | 'IPC'
+  | 'PLUGIN'
   | 'UI'
   | 'MARKET'
   | 'STASH'
@@ -12,16 +28,24 @@ export type DebugLogScope =
   | 'UPDATER'
   | 'GAMELOG';
 
+/** One structured log entry, as stored in the ring buffer and passed to sinks. */
 export interface DebugLogEntry {
+  /** Epoch milliseconds when the entry was logged. */
   timestampMs: number;
+  /** Severity. */
   level: DebugLogLevel;
+  /** Subsystem tag. */
   scope: DebugLogScope;
+  /** Short event name, for example `plugin:enabled`. */
   event: string;
+  /** Sanitized structured context (secrets redacted, long strings truncated). */
   meta?: Record<string, unknown>;
 }
 
+/** Receives every entry with its formatted line (console, rolling file, test spy). Exceptions are swallowed. */
 export type DebugLogSink = (entry: DebugLogEntry, formattedLine: string) => void;
 
+/** Inputs to {@link shouldEnableDebugLogging}. */
 export interface DebugModeOptions {
   /** True when running from an installed or portable packaged Electron executable (`app.isPackaged`). */
   isPackaged: boolean;
@@ -136,11 +160,17 @@ export function formatDebugLogLine(entry: DebugLogEntry): string {
   return `[${ts}] [${lvl}] [${scope}] ${entry.event}${metaSuffix}`;
 }
 
+/** A logger bound to one scope, returned by {@link DebugLogger.child}. */
 export interface ScopedDebugLogger {
+  /** Whether the parent logger records anything. */
   readonly enabled: boolean;
+  /** Logs at `debug` level. */
   debug(event: string, meta?: Record<string, unknown>): void;
+  /** Logs at `info` level. */
   info(event: string, meta?: Record<string, unknown>): void;
+  /** Logs at `warn` level. */
   warn(event: string, meta?: Record<string, unknown>): void;
+  /** Logs at `error` level. */
   error(event: string, meta?: Record<string, unknown>): void;
 }
 
@@ -152,6 +182,10 @@ export class DebugLogger {
   private readonly buffer: DebugLogEntry[] = [];
   private readonly maxBufferSize: number;
 
+  /**
+   * @param enabled - When `false`, every logging call is a no-op.
+   * @param options - Ring-buffer size (default 250, minimum 10) and initial sinks.
+   */
   constructor(
     public readonly enabled: boolean,
     options?: { maxBufferSize?: number; sinks?: DebugLogSink[] },
@@ -162,6 +196,12 @@ export class DebugLogger {
     }
   }
 
+  /**
+   * Adds an output sink.
+   *
+   * @param sink - Called for every entry logged while the logger is enabled.
+   * @returns A function that removes the sink.
+   */
   addSink(sink: DebugLogSink): () => void {
     this.sinks.push(sink);
     return () => {
@@ -170,6 +210,18 @@ export class DebugLogger {
     };
   }
 
+  /**
+   * Records an entry when the logger is enabled; a no-op (zero allocation) otherwise.
+   *
+   * `meta` is passed through {@link sanitizeDebugMeta}, so cookies, tokens, `POESESSID`, and
+   * passwords never reach a sink.
+   *
+   * @param level - Severity.
+   * @param scope - Subsystem tag.
+   * @param event - Short event name.
+   * @param meta - Structured context.
+   * @param timestampMs - Override the timestamp (tests).
+   */
   log(
     level: DebugLogLevel,
     scope: DebugLogScope,
@@ -202,22 +254,31 @@ export class DebugLogger {
     }
   }
 
+  /** Logs at `debug` level. See {@link DebugLogger.log}. */
   debug(scope: DebugLogScope, event: string, meta?: Record<string, unknown>): void {
     this.log('debug', scope, event, meta);
   }
 
+  /** Logs at `info` level. See {@link DebugLogger.log}. */
   info(scope: DebugLogScope, event: string, meta?: Record<string, unknown>): void {
     this.log('info', scope, event, meta);
   }
 
+  /** Logs at `warn` level. See {@link DebugLogger.log}. */
   warn(scope: DebugLogScope, event: string, meta?: Record<string, unknown>): void {
     this.log('warn', scope, event, meta);
   }
 
+  /** Logs at `error` level. See {@link DebugLogger.log}. */
   error(scope: DebugLogScope, event: string, meta?: Record<string, unknown>): void {
     this.log('error', scope, event, meta);
   }
 
+  /**
+   * Returns a logger whose methods are bound to one scope.
+   *
+   * @param scope - Scope for every entry.
+   */
   child(scope: DebugLogScope): ScopedDebugLogger {
     return {
       enabled: this.enabled,
@@ -228,6 +289,17 @@ export class DebugLogger {
     };
   }
 
+  /**
+   * Runs `fn`, logging its duration at `info` level on success or `<event>:failed` at `error`
+   * level (then rethrowing) on failure. When disabled, simply returns `fn()`.
+   *
+   * @typeParam T - Result type of `fn`.
+   * @param scope - Subsystem tag.
+   * @param event - Event name.
+   * @param fn - The async work to time.
+   * @param meta - Extra context merged with `durationMs`.
+   * @returns Whatever `fn` resolves to.
+   */
   async timeAsync<T>(
     scope: DebugLogScope,
     event: string,
@@ -250,6 +322,11 @@ export class DebugLogger {
     }
   }
 
+  /**
+   * Returns the most recent entries from the in-memory ring buffer (oldest first).
+   *
+   * @param limit - Maximum number of entries; all buffered entries when omitted.
+   */
   getRecentEntries(limit?: number): DebugLogEntry[] {
     if (limit === undefined || limit >= this.buffer.length) {
       return [...this.buffer];

@@ -4,6 +4,25 @@ All notable changes to **PoEToolkit** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **Developer documentation site** (Sphinx + Furo, MyST Markdown) published to GitHub Pages by `.github/workflows/docs.yml`: architecture overview, step-by-step plugin development guide, extending-the-host guide, and an API reference generated from TSDoc comments (TypeDoc → `docs/_ext/tsapi.py`) with configuration-schema tables, error codes, and hooks/events.
+- `npm run docs` (strict `-W`, nitpicky) and `npm run docs:api`; the docs build fails when a public export lacks a TSDoc comment.
+- Tested tutorial plugin in `docs/examples/session-tracker/` (type-checked by the docs build, run by `npm test`).
+- Plugin system: `definePlugin()` / `defineRendererPlugin()` helpers, coded `PluginRegistryError` with `PLUGIN_ERROR_CODES` and `isPluginRegistryError()`, `lastErrorCode` on `PluginRuntimeSnapshot`, `resolveHotkeyBindings()` / `findPluginByHotkeyAction()`, `getBuiltinPluginManifest()`, and a `PLUGIN` log scope.
+- Wiring tests (`plugins/builtins.test.ts`) that fail when a built-in plugin is missing its panel layout, size limits, or a consistent hotkey.
+
+### Changed
+- `OverlayPanelId` and `ToolModuleId` derive from `BuiltinPluginId`; `PluginHotkeyAction`, `HotkeyAction`, and native-os `LogicalHotkeyAction` derive from `HotkeyConfigSchema`; `PanelLayoutsSchema` is built from `DEFAULT_PANEL_LAYOUTS`.
+- The Electron Main process derives hotkey registration, plugin ownership checks, and hotkey-to-panel routing from plugin manifests instead of hard-coded IDs; Settings → Hotkeys / Panel Layouts rows are derived from renderer descriptors (`hotkeyLabel`, `layoutLabel`).
+- Plugin lifecycle logs moved from the `APP` to the `PLUGIN` scope.
+- Every public API in `@poetoolkit/core`, `@poetoolkit/native-os`, and the desktop plugin surfaces now carries TSDoc.
+- `ARCHITECTURE.md` and `docs/PLUGIN_API.md` moved into the docs site (`docs/guide/`); `AGENTS.md` rewritten as the agent map. The GitHub wiki is disabled in favor of the site.
+
+### Deprecated
+- `BUILTIN_TOOL_MODULES` / `ToolModuleManifest` (unused by the host; read plugin manifests instead).
+
 ## [1.0.0] — 2026-12-15
 
 Official public open-source debut of **PoEToolkit** (MIT License) for Path of Exile 2.

@@ -54,12 +54,12 @@ Core host hotkeys: `Shift+F9` (Toggle HUD / Interactive) and `Shift+F10` (Open S
 
 Adding a new plugin requires **zero rewrites to the overlay shell, Settings tab bar, or SQLite persistence layer**:
 
-1. **Define a Core Plugin** (`packages/core/src/plugins/`): Declare a `PluginManifest`, Zod `configSchema`, defaults, and lifecycle hooks, then register it in `BUILTIN_PLUGINS`.
-2. **Create Its UI Descriptor** (`apps/desktop/src/renderer/src/plugins/`): Export a `RendererPluginDescriptor` with a `PanelComponent`, isolated `SettingsTabComponent`, and optional in-game `HudWidgetComponent`.
+1. **Define a Core Plugin** (`packages/core/src/plugins/`): Call `definePlugin()` with a `PluginManifest`, Zod `configSchema`, defaults, and lifecycle hooks, add its ID to `BuiltinPluginId`, and register it in `BUILTIN_PLUGINS`.
+2. **Create Its UI Descriptor** (`apps/desktop/src/renderer/src/plugins/`): Call `defineRendererPlugin()` with a `PanelComponent`, isolated `SettingsTabComponent`, and optional in-game `HudWidgetComponent`.
 3. **Register in `RENDERER_PLUGINS`**: Append one entry in `apps/desktop/src/renderer/src/plugins/index.ts`. Your plugin automatically gets a live toggle switch in Settings, its own Settings tab, a Companion nav tab, a draggable in-game floating card, atomic SQLite config persistence, and `<PluginErrorBoundary>` isolation.
 4. **Add Tests & Verify**: Cover your schema/logic with Vitest unit tests and run `npm run ci`.
 
-See the complete API reference, IPC/store catalog, HUD widget safety guide, and end-to-end walkthrough in **[docs/PLUGIN_API.md](docs/PLUGIN_API.md)** (and system wiring diagrams in [ARCHITECTURE.md](ARCHITECTURE.md)).
+See the step-by-step **[Plugin development guide](https://edwardyliu.github.io/poetoolkit/guide/plugin-development.html)**, the generated **[API reference](https://edwardyliu.github.io/poetoolkit/reference/api/index.html)**, and the **[architecture overview](https://edwardyliu.github.io/poetoolkit/guide/architecture.html)** on the documentation site.
 
 ---
 
@@ -139,8 +139,9 @@ PoEToolkit is engineered from the ground up to respect **Grinding Gear Games' Te
 
 ## Documentation
 
-- [docs/PLUGIN_API.md](docs/PLUGIN_API.md) — **Plugin & Feature Developer API Guide** (core `PluginRegistry`, renderer descriptors, `window.poetoolkit` IPC reference, safe HUD widgets, SQLite caching, and end-to-end walkthrough).
-- [ARCHITECTURE.md](ARCHITECTURE.md) — System wiring, tech stack rationale, SQLite schema, and quickstart boilerplate.
+- **[Developer documentation site](https://edwardyliu.github.io/poetoolkit/)** — architecture, plugin development guide, extending the host, generated TypeScript API reference, configuration schemas, error codes, and hooks/events (source in [`docs/`](docs/), built with Sphinx + Furo).
+- [docs/guide/architecture.md](docs/guide/architecture.md) — System wiring, plugin lifecycle, execution flow, SQLite schema.
+- [docs/guide/plugin-development.md](docs/guide/plugin-development.md) — End-to-end plugin tutorial (tested example in [`docs/examples/`](docs/examples/)).
 - [CONTRIBUTING.md](CONTRIBUTING.md) — How to submit PRs, build plugins, and pass the CI coverage gate.
 - [SECURITY.md](SECURITY.md) — Vulnerability reporting policy and security boundaries.
 - [CHANGELOG.md](CHANGELOG.md) — Release history (`v1.0.0`).

@@ -1,0 +1,24 @@
+{
+  // Type-checking program used only by TypeDoc to build the API reference (npm run docs). Not used by builds.
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "jsx": "react-jsx",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "types": ["node"],
+    "paths": {
+      "@poetoolkit/core": ["./packages/core/src/index.ts"],
+      "@poetoolkit/native-os": ["./packages/native-os/src/index.ts"]
+    }
+  },
+  "include": [
+    "packages/core/src/**/*.ts",
+    "packages/native-os/src/**/*.ts",
+    "apps/desktop/src/main/ipc-contract.ts",
+    "apps/desktop/src/preload/index.d.ts",
+    "apps/desktop/src/renderer/src/**/*.ts",
+    "apps/desktop/src/renderer/src/**/*.tsx",
+    "docs/examples/**/*.ts"
+  ],
+  "exclude": ["packages/**/*.test.ts", "**/dist/**"]
+}

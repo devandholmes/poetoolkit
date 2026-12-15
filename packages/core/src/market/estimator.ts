@@ -1,7 +1,13 @@
+/**
+ * Sell-price estimation: currency normalization, affix grading, and outlier-trimmed comparables.
+ *
+ * @module
+ */
 import type { ParsedItem } from '../types/item.js';
 import type { EconomyPriceEntry, PoeNinjaEconomyService } from './poe-ninja.js';
 import type { TradeListingItem } from './trade2-client.js';
 
+/** Affix analysis of a rare item: open slots, high-tier rolls, and a quality grade from `S` to `C`. */
 export interface AffixValuationSummary {
   prefixCount: number;
   suffixCount: number;
@@ -13,6 +19,12 @@ export interface AffixValuationSummary {
   qualityGrade: 'S' | 'A' | 'B' | 'C';
 }
 
+/**
+ * Suggested sell price with its basis and confidence.
+ *
+ * `source` says what the estimate rests on: an instant poe.ninja price, outlier-trimmed Trade2
+ * comparables, or (with no listings) an affix-quality heuristic.
+ */
 export interface SellPriceEstimate {
   source: 'poe.ninja' | 'trade-comparables' | 'affix-heuristic';
   confidence: 'high' | 'medium' | 'low';
@@ -106,6 +118,14 @@ export function normalizeCurrencyToExalted(
   return null;
 }
 
+/**
+ * Formats an Exalted Orb amount for display, switching to Divine Orbs once it reaches about 85%
+ * of one Divine.
+ *
+ * @param exaltedAmount - Value in Exalted Orbs.
+ * @param divToEx - Exalted Orbs per Divine Orb (falls back to 120 when not positive).
+ * @returns A short label such as `45 ex` or `1.3 div`.
+ */
 export function formatExaltedOrDivine(exaltedAmount: number, divToEx: number): string {
   const safeDivRate = divToEx > 0 ? divToEx : 120;
   if (exaltedAmount >= safeDivRate * 0.85) {

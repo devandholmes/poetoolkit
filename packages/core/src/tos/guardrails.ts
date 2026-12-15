@@ -5,8 +5,13 @@
  * 1. Strictly 1 physical input -> at most 1 server action.
  * 2. No chained commands, delays, loops, or multi-action sequences.
  * 3. No memory reading or automated gameplay actions.
+ *
+ * Every text PoEToolkit sends to the game must pass {@link validateSingleActionChatCommand}.
+ *
+ * @module
  */
 
+/** Slash commands PoEToolkit may send to the game; each is exactly one server action. */
 export const ALLOWED_SINGLE_ACTION_CHAT_COMMANDS = [
   '/hideout',
   '/exit',
@@ -18,10 +23,14 @@ export const ALLOWED_SINGLE_ACTION_CHAT_COMMANDS = [
   '/afk',
 ] as const;
 
+/** A slash command from {@link ALLOWED_SINGLE_ACTION_CHAT_COMMANDS}. */
 export type SafeChatCommand = (typeof ALLOWED_SINGLE_ACTION_CHAT_COMMANDS)[number];
 
+/** Verdict of a ToS guardrail check. */
 export interface TosValidationResult {
+  /** Whether the action may be dispatched. */
   allowed: boolean;
+  /** Why it was rejected, when `allowed` is `false`. */
   reason?: string;
 }
 
@@ -71,4 +80,5 @@ export function validateSingleActionChatCommand(rawCommand: string): TosValidati
  * to protect users with unlocked free-spinning scroll wheels from triggering anti-automation flags.
  */
 export const MAX_SAFE_REMAP_ACTIONS_PER_SECOND = 16;
+/** Minimum spacing between remapped key actions, derived from {@link MAX_SAFE_REMAP_ACTIONS_PER_SECOND}. */
 export const MIN_SAFE_REMAP_INTERVAL_MS = Math.ceil(1000 / MAX_SAFE_REMAP_ACTIONS_PER_SECOND);

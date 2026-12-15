@@ -15,6 +15,7 @@ const SCOPE_COLORS: Record<DebugLogScope, string> = {
   OVERLAY: '\x1b[96m', // bright cyan
   INPUT: '\x1b[35m', // magenta
   IPC: '\x1b[34m', // blue
+  PLUGIN: '\x1b[95m', // bright magenta
   UI: '\x1b[32m', // green
   MARKET: '\x1b[33m', // yellow
   STASH: '\x1b[93m', // bright yellow

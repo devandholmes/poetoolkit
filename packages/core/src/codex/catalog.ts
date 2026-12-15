@@ -1,3 +1,8 @@
+/**
+ * Curated offline PoE 2 codex and its search, used by the Wiki, Boss & Guide Lookup plugin.
+ *
+ * @module
+ */
 import type { EconomyPriceEntry } from '../market/poe-ninja.js';
 import {
   buildMaxrollGuideSearchUrl,
@@ -8,6 +13,7 @@ import {
   buildTrade2BrowserUrl,
 } from '../market/urls.js';
 
+/** Category of an offline codex entry; the Wiki & Guides panel filters by it. */
 export type CodexCategory =
   | 'Quest & Bonus'
   | 'Boss'
@@ -21,12 +27,19 @@ export type CodexCategory =
   | 'Base Type'
   | 'Waystone / Tablet';
 
+/** One curated, offline PoE 2 reference entry (quest, boss, mechanic, item, or base type). */
 export interface CodexEntry {
+  /** Stable kebab-case ID. */
   id: string;
+  /** Display name. */
   name: string;
+  /** Category. */
   category: CodexCategory;
+  /** One-line subtitle shown under the name. */
   subtitle: string;
+  /** Search keywords. */
   tags: string[];
+  /** Short description. */
   summary: string;
   /** Optional location / Act metadata for quests & bosses */
   location?: string;
@@ -42,9 +55,13 @@ export interface CodexEntry {
   tradeable?: boolean;
 }
 
+/** A codex entry matched by {@link searchCodex}, with its relevance score, price, and links. */
 export interface CodexSearchResult extends CodexEntry {
+  /** Relevance score; results are sorted by it, highest first. */
   score: number;
+  /** Live poe.ninja price, when the entry is tradeable and priced. */
   price?: EconomyPriceEntry;
+  /** External lookup URLs for the entry. */
   links: {
     poe2WikiUrl: string;
     poe2dbUrl: string;
@@ -54,6 +71,7 @@ export interface CodexSearchResult extends CodexEntry {
   };
 }
 
+/** The bundled offline codex: Act 1-3 quests and permanent bonuses, bosses, mechanics, currencies, uniques, and base types. */
 export const POE2_CODEX_CATALOG: CodexEntry[] = [
   // ======================== QUESTS & PERMANENT BONUSES ========================
   {
@@ -558,6 +576,16 @@ export const POE2_CODEX_CATALOG: CodexEntry[] = [
   { id: 'base-breach-tablet', name: 'Breach Precursor Tablet', category: 'Waystone / Tablet', subtitle: 'Precursor Tablet', tags: ['tablet', 'breach', 'tower', 'atlas'], stashRegex: '"breach precursor"', tradeable: true, summary: 'Adds Breach encounters and bonus map modifiers to surrounding Atlas maps.' },
 ];
 
+/**
+ * Searches the offline codex by name, tags, location, and summary.
+ *
+ * With an empty query, returns quests, bosses, and guides first (browse mode).
+ *
+ * @param query - Search text (whitespace-separated terms).
+ * @param options - League for trade links, optional category filter, optional price lookup
+ *   (usually `PoeNinjaEconomyService.lookupByName`), and a result limit (default 30).
+ * @returns Matches with links, best first.
+ */
 export function searchCodex(
   query: string,
   options: {

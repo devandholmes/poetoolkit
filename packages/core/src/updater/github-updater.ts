@@ -1,5 +1,12 @@
+/**
+ * GitHub Releases update checks: semver comparison, platform asset selection, and SHA-256
+ * checksum parsing. Downloading and installing live in the desktop app's `updater.ts`.
+ *
+ * @module
+ */
 import type { FetchLike } from '../market/poe-ninja.js';
 
+/** Stage of the auto-update flow shown in Settings and the HUD pill. */
 export type UpdateStatusKind =
   | 'idle'
   | 'checking'
@@ -9,12 +16,14 @@ export type UpdateStatusKind =
   | 'ready-to-install'
   | 'error';
 
+/** One downloadable asset of a GitHub release (field names as returned by the GitHub API). */
 export interface GitHubReleaseAsset {
   name: string;
   browser_download_url: string;
   size: number;
 }
 
+/** Auto-updater state, broadcast to the renderer on `event:updateStatus`. */
 export interface UpdateState {
   status: UpdateStatusKind;
   currentVersion: string;
@@ -34,7 +43,8 @@ export interface UpdateState {
   error?: string;
 }
 
-interface ParsedSemver {
+/** Numeric parts of a semantic version, as returned by {@link parseSemver}. */
+export interface ParsedSemver {
   major: number;
   minor: number;
   patch: number;
@@ -137,8 +147,18 @@ export function selectReleaseAssetForPlatform(
  * and resolving platform-matched binaries + optional SHA-256 verification checksums.
  */
 export class GitHubReleaseUpdater {
+  /** @param fetcher - HTTP client used for GitHub API requests. */
   constructor(private readonly fetcher: FetchLike) {}
 
+  /**
+   * Checks the latest GitHub release of `githubRepo` against `currentVersion` and picks the asset
+   * for this platform/architecture (plus its SHA-256 from `SHA256SUMS.txt` when published).
+   *
+   * Never throws: network and validation failures are returned as `status: 'error'`.
+   *
+   * @param options - Running version, `owner/repo` slug, `process.platform`, and optional `process.arch`.
+   * @returns The resulting update state.
+   */
   async checkForUpdates(options: {
     currentVersion: string;
     githubRepo: string;

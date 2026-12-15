@@ -1,10 +1,20 @@
+/**
+ * Local SQLite persistence on Node's built-in `node:sqlite` (`DatabaseSync`): settings and UI
+ * drafts (`kv_state`), TTL-guarded API caches (`api_cache`), and indexed stash snapshots.
+ *
+ * Never replace it with a native addon such as `better-sqlite3`.
+ *
+ * @module
+ */
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { IndexedStashItem, StashIndexSource, StashSyncSnapshot } from '@poetoolkit/core';
 
+/** Schema version stored in the `meta` table; bump it when changing tables. */
 export const SQLITE_SCHEMA_VERSION = 1;
 
+/** Size and freshness statistics shown in Settings → Storage. */
 export interface LocalDatabaseStats {
   dbPath: string;
   schemaVersion: number;
@@ -57,6 +67,7 @@ export class LocalSqliteStore {
   private readonly db: DatabaseSync;
   private closed = false;
 
+  /** @param dbPath - Database file (created with WAL journaling), or `:memory:` for tests. */
   constructor(public readonly dbPath: string) {
     if (dbPath !== ':memory:') {
       fs.mkdirSync(path.dirname(dbPath), { recursive: true });
@@ -134,6 +145,15 @@ export class LocalSqliteStore {
 
   // ======================== KEY-VALUE PERSISTENCE ========================
 
+  /**
+   * Reads a JSON value from `kv_state`.
+   *
+   * Namespace plugin keys with the plugin ID, for example `plugin:session-tracker:history`.
+   *
+   * @typeParam T - Expected value type (not validated; validate with Zod if it crosses a trust boundary).
+   * @param key - State key.
+   * @returns The parsed value, or `null` when missing or unparsable.
+   */
   getJson<T>(key: string): T | null {
     const row = this.db
       .prepare('SELECT value_json FROM kv_state WHERE key = ?')
@@ -146,6 +166,13 @@ export class LocalSqliteStore {
     }
   }
 
+  /**
+   * Atomically upserts a JSON value into `kv_state`.
+   *
+   * @param key - State key.
+   * @param value - JSON-serializable value.
+   * @param nowMs - Update timestamp (injectable for tests).
+   */
   setJson(key: string, value: unknown, nowMs = Date.now()): void {
     this.db
       .prepare(
@@ -154,6 +181,7 @@ export class LocalSqliteStore {
       .run(key, JSON.stringify(value), nowMs);
   }
 
+  /** Removes a key from `kv_state`. */
   deleteKey(key: string): void {
     this.db.prepare('DELETE FROM kv_state WHERE key = ?').run(key);
   }
@@ -222,6 +250,7 @@ export class LocalSqliteStore {
     }
   }
 
+  /** Loads the cached stash snapshot of an account in a league, or `null`. */
   getStashSnapshot(accountName: string, league: string): StashSyncSnapshot | null {
     const meta = this.db
       .prepare('SELECT * FROM stash_sync_meta WHERE account_name = ? AND league = ?')
@@ -230,6 +259,7 @@ export class LocalSqliteStore {
     return this.hydrateStashSnapshot(meta);
   }
 
+  /** Loads the most recently synced snapshot, optionally restricted to a league. */
   getLatestStashSnapshot(league?: string): StashSyncSnapshot | null {
     const meta = (
       league
@@ -261,6 +291,7 @@ export class LocalSqliteStore {
     return nowMs - row.synced_at_ms < ttlMs;
   }
 
+  /** Deletes cached stash data for one account and league, or for everything when either is omitted. */
   clearStash(accountName?: string, league?: string): void {
     if (accountName && league) {
       this.db
@@ -317,6 +348,14 @@ export class LocalSqliteStore {
 
   // ======================== TTL API CACHE ========================
 
+  /**
+   * Reads a cached API payload, deleting and ignoring it once expired.
+   *
+   * @typeParam T - Expected payload type.
+   * @param cacheKey - Cache key, for example `wiki:summary:<title>`.
+   * @param nowMs - Current time (injectable for tests).
+   * @returns The payload, or `null` when missing, expired, or unparsable.
+   */
   getCachedApi<T>(cacheKey: string, nowMs = Date.now()): T | null {
     const row = this.db
       .prepare('SELECT payload_json, expires_at_ms FROM api_cache WHERE cache_key = ?')
@@ -335,6 +374,15 @@ export class LocalSqliteStore {
     }
   }
 
+  /**
+   * Caches an API payload with a time-to-live.
+   *
+   * @param cacheKey - Cache key; prefix it with the namespace, for example `my-plugin:lookup:<q>`.
+   * @param namespace - Group used by {@link LocalSqliteStore.clearApiCache} and stats.
+   * @param payload - JSON-serializable payload.
+   * @param ttlMs - Time to live in milliseconds (minimum 1 s).
+   * @param nowMs - Current time (injectable for tests).
+   */
   setCachedApi(
     cacheKey: string,
     namespace: string,
@@ -350,6 +398,7 @@ export class LocalSqliteStore {
       .run(cacheKey, namespace, JSON.stringify(payload), nowMs + Math.max(1000, ttlMs), nowMs);
   }
 
+  /** Deletes every expired API cache row and returns how many were removed. */
   pruneExpiredApiCache(nowMs = Date.now()): number {
     const result = this.db
       .prepare('DELETE FROM api_cache WHERE expires_at_ms <= ?')
@@ -357,6 +406,7 @@ export class LocalSqliteStore {
     return Number(result.changes ?? 0);
   }
 
+  /** Clears cached API payloads of one namespace, or all of them. */
   clearApiCache(namespace?: string): void {
     if (namespace) {
       this.db.prepare('DELETE FROM api_cache WHERE namespace = ?').run(namespace);
@@ -367,6 +417,7 @@ export class LocalSqliteStore {
 
   // ======================== DIAGNOSTICS & LIFECYCLE ========================
 
+  /** Computes size and freshness statistics. */
   getStats(): LocalDatabaseStats {
     const itemCountRow = this.db
       .prepare('SELECT COUNT(*) AS cnt FROM stash_items')
@@ -405,6 +456,7 @@ export class LocalSqliteStore {
     };
   }
 
+  /** Closes the database. Further calls on this store fail. */
   close(): void {
     if (this.closed) return;
     this.closed = true;

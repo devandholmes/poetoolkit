@@ -8,6 +8,11 @@ out/
 release/
 coverage/
 *.tsbuildinfo
+docs/_build/
+
+# Python (docs toolchain)
+.venv/
+__pycache__/
 
 # Local env, secrets & user data
 .env

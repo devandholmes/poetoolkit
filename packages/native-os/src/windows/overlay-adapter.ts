@@ -1,3 +1,9 @@
+/**
+ * Windows overlay attachment via `electron-overlay-window`, the three overlay modes, and the
+ * 80 ms OS-cursor watchdog that keeps hover-interactive HUD widgets from stealing game input.
+ *
+ * @module
+ */
 import type {
   IOverlayWindowAdapter,
   NativeDebugCallback,
@@ -7,7 +13,9 @@ import type {
   WindowBounds,
 } from '../interfaces.js';
 
+/** Event emitter of `electron-overlay-window` (`OverlayController.events`). */
 export interface ElectronOverlayEventsLike {
+  /** Subscribes to attachment, detachment, focus, blur, and move/resize of the game window. */
   on(
     event: 'attach',
     listener: (ev: {
@@ -23,15 +31,23 @@ export interface ElectronOverlayEventsLike {
   on(event: 'focus', listener: () => void): void;
   on(event: 'blur', listener: () => void): void;
   on(event: 'moveresize', listener: (ev: WindowBounds) => void): void;
+  /** Removes every listener (called on dispose). */
   removeAllListeners?(): void;
 }
 
+/** Structural type of `electron-overlay-window`'s `OverlayController`, so tests can inject a fake. */
 export interface ElectronOverlayControllerLike {
+  /** Game window events. */
   readonly events: ElectronOverlayEventsLike;
+  /** Whether the game window currently has focus. */
   readonly targetHasFocus: boolean;
+  /** Current game window bounds. */
   readonly targetBounds: WindowBounds;
+  /** Binds the overlay window to the first window whose title matches `targetTitle`. */
   attachByTitle(electronWindow: unknown, targetTitle: string): void;
+  /** Gives the overlay window input focus (interactive mode). */
   activateOverlay(): void;
+  /** Returns focus to the game window. */
   focusTarget(): void;
 }
 

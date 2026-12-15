@@ -29,12 +29,13 @@ Structured action logs (`[APP]`, `[OVERLAY]`, `[INPUT]`, `[IPC]`, `[PLUGIN]`, `[
 
 ## Adding or Updating a Plugin
 
-See the complete **[Plugin & Feature Developer API Guide](docs/PLUGIN_API.md)** and system wiring diagrams in **[ARCHITECTURE.md](ARCHITECTURE.md)**. In short:
+See the step-by-step **[Plugin development guide](docs/guide/plugin-development.md)** and the **[architecture overview](docs/guide/architecture.md)** (published at <https://edwardyliu.github.io/poetoolkit/>). In short:
 
-1. Define your pure domain logic & `PluginDefinition` (Zod config schema + defaults + lifecycle hooks) in `packages/core/src/plugins/`.
+1. Define your pure domain logic & plugin with `definePlugin()` (Zod config schema + defaults + lifecycle hooks) in `packages/core/src/plugins/`, add its ID to `BuiltinPluginId`, and append it to `BUILTIN_PLUGINS`.
 2. Add comprehensive unit tests (`*.test.ts`) keeping coverage **≥90% lines/statements/functions** and **≥85% branches**.
-3. Create your React panel + isolated Settings tab descriptor in `apps/desktop/src/renderer/src/plugins/` and register it in `RENDERER_PLUGINS`.
-4. If updating the brand logo (`assets/icon.svg`), regenerate all multi-platform icon assets via `npm run icons`.
+3. Create your React panel + isolated Settings tab descriptor with `defineRendererPlugin()` in `apps/desktop/src/renderer/src/plugins/` and register it in `RENDERER_PLUGINS`.
+4. Document every exported symbol with TSDoc (`@param`, `@returns`, `@throws`); `npm run docs` fails on undocumented public API.
+5. If updating the brand logo (`assets/icon.svg`), regenerate all multi-platform icon assets via `npm run icons`.
 
 ---
 
@@ -45,8 +46,9 @@ Before opening a Pull Request, please verify all of the following pass locally:
 - [ ] `npm run ci` passes (0 TypeScript errors, 100% tests passing, ≥90% line/stmt/func & ≥85% branch coverage, production build succeeds)
 - [ ] `npm run smoke` passes on Windows (`smokeTest: "PASS"`, `rendererErrors: []`)
 - [ ] `npm run dist:check` passes cleanly
+- [ ] `npm run docs` passes (strict Sphinx build, zero warnings, no undocumented public API)
 - [ ] Zero PII, personal account names, local machine paths, cookies, or secrets committed
-- [ ] Relevant documentation updated (`README.md`, `ARCHITECTURE.md`, `CHANGELOG.md`)
+- [ ] Relevant documentation updated (`README.md`, `docs/`, `AGENTS.md`, `CHANGELOG.md`)
 
 ## Code of Conduct
 
