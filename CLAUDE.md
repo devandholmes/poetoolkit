@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-This file provides repository-specific instructions for Claude Code and other AI coding assistants working in **PoEToolkit (v1.0.0)**. It mirrors the authoritative engineering rules in [`AGENTS.md`](AGENTS.md) and deep architecture reference in [`ARCHITECTURE.md`](ARCHITECTURE.md).
+This file provides repository-specific instructions for Claude Code and other AI coding assistants working in **PoEToolkit (v1.0.0)**. It mirrors the authoritative engineering rules in [`AGENTS.md`](AGENTS.md), deep architecture reference in [`ARCHITECTURE.md`](ARCHITECTURE.md), and the full developer API guide in [`docs/PLUGIN_API.md`](docs/PLUGIN_API.md).
 
 ## Project Summary
 

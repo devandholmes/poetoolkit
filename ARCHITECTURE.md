@@ -183,7 +183,9 @@ To prevent the Windows 10/11 DWM white non-client titlebar strip over DirectX/Vu
 
 ---
 
-## 7. Plugin Developer Guide (Step-by-Step)
+## 7. Plugin Developer Guide (Quickstart)
+
+> For the full API reference (`PluginRegistry`, `RendererPluginDescriptor`, `useToolkitStore`, `window.poetoolkit` IPC methods, safe click-through HUD widgets, SQLite caching, custom hotkeys, and a complete end-to-end walkthrough), see **[docs/PLUGIN_API.md](docs/PLUGIN_API.md)**.
 
 Adding a new standalone plugin requires **zero rewrites to the host shell, Settings tab bar, or persistence layer**. Follow the four steps below.
 

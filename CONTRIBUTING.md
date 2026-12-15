@@ -29,7 +29,7 @@ Structured action logs (`[APP]`, `[OVERLAY]`, `[INPUT]`, `[IPC]`, `[PLUGIN]`, `[
 
 ## Adding or Updating a Plugin
 
-See the full step-by-step tutorial and boilerplate template in **[ARCHITECTURE.md](ARCHITECTURE.md#7-plugin-developer-guide-step-by-step)**. In short:
+See the complete **[Plugin & Feature Developer API Guide](docs/PLUGIN_API.md)** and system wiring diagrams in **[ARCHITECTURE.md](ARCHITECTURE.md)**. In short:
 
 1. Define your pure domain logic & `PluginDefinition` (Zod config schema + defaults + lifecycle hooks) in `packages/core/src/plugins/`.
 2. Add comprehensive unit tests (`*.test.ts`) keeping coverage **≥90% lines/statements/functions** and **≥85% branches**.

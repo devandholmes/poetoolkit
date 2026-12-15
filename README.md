@@ -59,7 +59,7 @@ Adding a new plugin requires **zero rewrites to the overlay shell, Settings tab 
 3. **Register in `RENDERER_PLUGINS`**: Append one entry in `apps/desktop/src/renderer/src/plugins/index.ts`. Your plugin automatically gets a live toggle switch in Settings, its own Settings tab, a Companion nav tab, a draggable in-game floating card, atomic SQLite config persistence, and `<PluginErrorBoundary>` isolation.
 4. **Add Tests & Verify**: Cover your schema/logic with Vitest unit tests and run `npm run ci`.
 
-See the complete step-by-step tutorial and copy-paste boilerplate template in **[ARCHITECTURE.md](ARCHITECTURE.md#7-plugin-developer-guide-step-by-step)**.
+See the complete API reference, IPC/store catalog, HUD widget safety guide, and end-to-end walkthrough in **[docs/PLUGIN_API.md](docs/PLUGIN_API.md)** (and system wiring diagrams in [ARCHITECTURE.md](ARCHITECTURE.md)).
 
 ---
 
@@ -139,7 +139,8 @@ PoEToolkit is engineered from the ground up to respect **Grinding Gear Games' Te
 
 ## Documentation
 
-- [ARCHITECTURE.md](ARCHITECTURE.md) — System wiring, tech stack rationale, SQLite schema, and **Plugin Developer Guide + Boilerplate**.
+- [docs/PLUGIN_API.md](docs/PLUGIN_API.md) — **Plugin & Feature Developer API Guide** (core `PluginRegistry`, renderer descriptors, `window.poetoolkit` IPC reference, safe HUD widgets, SQLite caching, and end-to-end walkthrough).
+- [ARCHITECTURE.md](ARCHITECTURE.md) — System wiring, tech stack rationale, SQLite schema, and quickstart boilerplate.
 - [CONTRIBUTING.md](CONTRIBUTING.md) — How to submit PRs, build plugins, and pass the CI coverage gate.
 - [SECURITY.md](SECURITY.md) — Vulnerability reporting policy and security boundaries.
 - [CHANGELOG.md](CHANGELOG.md) — Release history (`v1.0.0`).

@@ -92,7 +92,7 @@ npm run dev
 
 ## 4. How to Add a New Plugin
 
-See the full guide & copy-paste boilerplate in [ARCHITECTURE.md](ARCHITECTURE.md#7-plugin-developer-guide-step-by-step):
+See the full API reference & end-to-end walkthrough in [docs/PLUGIN_API.md](docs/PLUGIN_API.md) (and wiring diagrams in [ARCHITECTURE.md](ARCHITECTURE.md)):
 
 1. **Core Plugin Definition (`packages/core/src/plugins/`)**: Create a Zod `configSchema`, default config, `PluginDefinition` manifest + lifecycle hooks, register in `BUILTIN_PLUGINS`, export from `packages/core/src/index.ts`, and add unit tests.
 2. **Renderer Descriptor (`apps/desktop/src/renderer/src/plugins/`)**: Create `<my-plugin>.tsx` exporting a `RendererPluginDescriptor` (`PanelComponent`, isolated `SettingsTabComponent`, optional `HudWidgetComponent`) and append to `RENDERER_PLUGINS` in `plugins/index.ts`.
