@@ -1,0 +1,91 @@
+appId: dev.poetoolkit.app
+productName: PoEToolkit
+copyright: Copyright (c) 2026 PoEToolkit contributors
+npmRebuild: false
+directories:
+  app: apps/desktop
+  buildResources: build
+  output: release
+files:
+  - out/**/*
+  - package.json
+  - "!node_modules/**/*"
+  - from: ../../build/icons/64x64.png
+    to: assets/tray-icon.png
+  - from: ../../build/icons/256x256.png
+    to: assets/app-icon.png
+  - from: ../../build/icon.ico
+    to: assets/icon.ico
+  - from: ../../node_modules/electron-overlay-window
+    to: node_modules/electron-overlay-window
+    filter:
+      - "**/*"
+      - "!**/*.map"
+  - from: ../../node_modules/uiohook-napi
+    to: node_modules/uiohook-napi
+    filter:
+      - "**/*"
+      - "!**/*.map"
+  - from: ../../node_modules/node-gyp-build
+    to: node_modules/node-gyp-build
+  - from: ../../node_modules/throttle-debounce
+    to: node_modules/throttle-debounce
+asarUnpack:
+  - "**/*.node"
+  - "node_modules/electron-overlay-window/prebuilds/**/*"
+  - "node_modules/uiohook-napi/prebuilds/**/*"
+  - "assets/**/*"
+publish:
+  provider: github
+  owner: edwardyliu
+  repo: poetoolkit
+win:
+  icon: build/icon.ico
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+nsis:
+  artifactName: "${productName}-Setup-${version}-${arch}.${ext}"
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
+  installerHeaderIcon: build/icon.ico
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  runAfterFinish: true
+portable:
+  artifactName: "${productName}-Portable-${version}-${arch}.${ext}"
+linux:
+  icon: build/icons
+  category: Utility
+  desktop:
+    entry:
+      Name: PoEToolkit
+      Comment: Free, open-source Path of Exile 2 in-game overlay and companion toolkit
+      Categories: Utility;Game;
+  artifactName: "${productName}-${version}-linux-${arch}.${ext}"
+  target:
+    - target: AppImage
+      arch:
+        - x64
+    - target: tar.gz
+      arch:
+        - x64
+mac:
+  icon: build/icon.icns
+  category: public.app-category.utilities
+  artifactName: "${productName}-${version}-mac-${arch}.${ext}"
+  target:
+    - target: dmg
+      arch:
+        - arm64
+        - x64
+    - target: zip
+      arch:
+        - arm64
+        - x64

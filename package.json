@@ -1,0 +1,40 @@
+{
+  "name": "poetoolkit",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Free, open-source Path of Exile 2 in-game overlay companion built on an extensible plugin architecture",
+  "license": "MIT",
+  "homepage": "https://github.com/edwardyliu/poetoolkit#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/edwardyliu/poetoolkit.git"
+  },
+  "bugs": {
+    "url": "https://github.com/edwardyliu/poetoolkit/issues"
+  },
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspace=@poetoolkit/desktop",
+    "icons": "node scripts/generate-icons.mjs",
+    "build": "npm run build --workspace=@poetoolkit/core && npm run build --workspace=@poetoolkit/native-os && npm run build --workspace=@poetoolkit/desktop",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage",
+    "typecheck": "npm run build --workspace=@poetoolkit/core && npm run build --workspace=@poetoolkit/native-os && npm run typecheck --workspace=@poetoolkit/desktop",
+    "smoke": "node scripts/smoke-test.mjs",
+    "dist": "node scripts/build-release.mjs",
+    "dist:win": "node scripts/build-release.mjs --target=win",
+    "dist:linux": "node scripts/build-release.mjs --target=linux",
+    "dist:mac": "node scripts/build-release.mjs --target=mac",
+    "dist:check": "node scripts/build-release.mjs --dry-run",
+    "ci": "npm run typecheck && npm run test:coverage && npm run build"
+  },
+  "devDependencies": {
+    "@vitest/coverage-v8": "^3.2.4",
+    "typescript": "^5.8.2",
+    "vitest": "^3.2.4"
+  }
+}

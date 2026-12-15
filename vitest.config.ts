@@ -1,0 +1,32 @@
+import path from 'node:path';
+import { defineConfig } from 'vitest/config';
+
+export default defineConfig({
+  resolve: {
+    alias: {
+      '@poetoolkit/core': path.resolve(__dirname, 'packages/core/src/index.ts'),
+      '@poetoolkit/native-os': path.resolve(__dirname, 'packages/native-os/src/index.ts'),
+    },
+  },
+  test: {
+    include: ['packages/*/src/**/*.test.ts'],
+    environment: 'node',
+    coverage: {
+      provider: 'v8',
+      reporter: ['text', 'lcov', 'json-summary'],
+      include: ['packages/core/src/**/*.ts', 'packages/native-os/src/**/*.ts'],
+      exclude: [
+        '**/*.test.ts',
+        '**/index.ts',
+        '**/interfaces.ts',
+        '**/types/**',
+      ],
+      thresholds: {
+        lines: 90,
+        statements: 90,
+        functions: 90,
+        branches: 85,
+      },
+    },
+  },
+});

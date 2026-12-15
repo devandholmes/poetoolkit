@@ -1,0 +1,105 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-label="poetoolkit logo">
+  <defs>
+    <!-- Deep obsidian dark-fantasy backing gradient -->
+    <radialGradient id="bgGlow" cx="50%" cy="42%" r="62%">
+      <stop offset="0%" stop-color="#221e2b" />
+      <stop offset="55%" stop-color="#11131a" />
+      <stop offset="100%" stop-color="#090a0f" />
+    </radialGradient>
+
+    <!-- Burnished Wraeclast gold gradient -->
+    <linearGradient id="goldMain" x1="15%" y1="10%" x2="85%" y2="90%">
+      <stop offset="0%" stop-color="#fff0b8" />
+      <stop offset="32%" stop-color="#f2c45a" />
+      <stop offset="68%" stop-color="#c98c2b" />
+      <stop offset="100%" stop-color="#8b5916" />
+    </linearGradient>
+
+    <!-- Secondary brighter gold highlight -->
+    <linearGradient id="goldBright" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#fff7d6" />
+      <stop offset="50%" stop-color="#f7ce68" />
+      <stop offset="100%" stop-color="#c48322" />
+    </linearGradient>
+
+    <!-- Crimson-amber PoE orb core -->
+    <radialGradient id="gemCore" cx="44%" cy="36%" r="58%">
+      <stop offset="0%" stop-color="#ffe7a3" />
+      <stop offset="28%" stop-color="#f59e0b" />
+      <stop offset="70%" stop-color="#b44114" />
+      <stop offset="100%" stop-color="#5c130b" />
+    </radialGradient>
+
+    <!-- Subtle inner metallic bezel gradient -->
+    <linearGradient id="bezelDark" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#2a2d3a" />
+      <stop offset="100%" stop-color="#0c0e14" />
+    </linearGradient>
+
+    <filter id="softGlow" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="16" result="blur" />
+      <feMerge>
+        <feMergeNode in="blur" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+  </defs>
+
+  <!-- Outer rounded obsidian squircle badge (high contrast at 16px and 1024px) -->
+  <rect x="36" y="36" width="952" height="952" rx="216" fill="url(#bgGlow)" />
+  <rect x="36" y="36" width="952" height="952" rx="216" fill="none" stroke="url(#goldMain)" stroke-width="30" />
+  <rect x="86" y="86" width="852" height="852" rx="172" fill="none" stroke="#f2c45a" stroke-opacity="0.22" stroke-width="8" />
+
+  <!-- Subtle compass cardinal ticks (representing overlay & atlas navigation) -->
+  <g stroke="url(#goldMain)" stroke-linecap="round" stroke-width="26">
+    <line x1="512" y1="122" x2="512" y2="210" />
+    <line x1="512" y1="814" x2="512" y2="902" />
+    <line x1="122" y1="512" x2="210" y2="512" />
+    <line x1="814" y1="512" x2="902" y2="512" />
+  </g>
+
+  <!-- Outer precision ring -->
+  <circle cx="512" cy="512" r="306" fill="url(#bezelDark)" fill-opacity="0.7" stroke="url(#goldMain)" stroke-width="22" />
+
+  <!-- 4 Diagonal precision reticle brackets (overlay targeting & price inspection) -->
+  <g stroke="#f5c962" stroke-opacity="0.65" stroke-width="14" stroke-linecap="round" fill="none">
+    <path d="M 276 340 A 280 280 0 0 1 340 276" />
+    <path d="M 684 276 A 280 280 0 0 1 748 340" />
+    <path d="M 748 684 A 280 280 0 0 1 684 748" />
+    <path d="M 340 748 A 280 280 0 0 1 276 684" />
+  </g>
+
+  <!-- Bold central faceted PoE-inspired diamond/gemstone emblem (razor sharp down to 16x16!) -->
+  <g filter="url(#softGlow)">
+    <!-- Outer gold diamond frame -->
+    <polygon
+      points="512,188 784,512 512,836 240,512"
+      fill="#101219"
+      stroke="url(#goldBright)"
+      stroke-width="34"
+      stroke-linejoin="round"
+    />
+  </g>
+
+  <!-- Inner glowing faceted gemstone / currency orb diamond -->
+  <polygon
+    points="512,268 708,512 512,756 316,512"
+    fill="url(#gemCore)"
+  />
+
+  <!-- Crisp geometric light facets for depth & legibility -->
+  <polygon points="512,268 708,512 512,482" fill="#fff4c4" fill-opacity="0.34" />
+  <polygon points="512,268 316,512 512,482" fill="#ffd479" fill-opacity="0.18" />
+  <polygon points="512,756 708,512 512,482" fill="#2c0904" fill-opacity="0.45" />
+  <polygon points="512,756 316,512 512,482" fill="#5e160a" fill-opacity="0.28" />
+
+  <!-- Twin vertical Roman-II / PoE-2 luminous gold bars carved cleanly in center -->
+  <g fill="#fff8de" stroke="#451908" stroke-width="10" stroke-linejoin="round">
+    <rect x="436" y="388" width="54" height="248" rx="14" />
+    <rect x="534" y="388" width="54" height="248" rx="14" />
+  </g>
+
+  <!-- Top & bottom serif gold bars tying the "II" together like an iconic rune -->
+  <rect x="406" y="368" width="212" height="30" rx="12" fill="url(#goldBright)" stroke="#3d1808" stroke-width="8" />
+  <rect x="406" y="626" width="212" height="30" rx="12" fill="url(#goldBright)" stroke="#3d1808" stroke-width="8" />
+</svg>

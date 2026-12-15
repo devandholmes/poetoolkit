@@ -1,0 +1,26 @@
+import { priceCheckRendererPlugin } from './price-check-plugin.js';
+import { regexSearchRendererPlugin } from './regex-search-plugin.js';
+import { wikiLookupRendererPlugin } from './wiki-lookup-plugin.js';
+import type { RendererPluginDescriptor } from './types.js';
+
+export type {
+  RendererPluginDescriptor,
+  RendererPluginPanelProps,
+  RendererPluginSettingsProps,
+} from './types.js';
+
+/**
+ * Central UI registry of renderer-side plugin descriptors.
+ *
+ * Each entry binds a core `PluginDefinition` (registered in `@poetoolkit/core`)
+ * to its React feature panel, isolated Settings tab, and optional in-game HUD widgets.
+ */
+export const RENDERER_PLUGINS: ReadonlyArray<RendererPluginDescriptor<any>> = [
+  priceCheckRendererPlugin,
+  regexSearchRendererPlugin,
+  wikiLookupRendererPlugin,
+];
+
+export function getRendererPlugin(id: string): RendererPluginDescriptor<any> | undefined {
+  return RENDERER_PLUGINS.find((p) => p.id === id);
+}

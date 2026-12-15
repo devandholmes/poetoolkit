@@ -1,0 +1,59 @@
+@import "tailwindcss";
+
+@theme {
+  --color-obsidian-950: #090a0e;
+  --color-obsidian-900: #11131a;
+  --color-obsidian-850: #161923;
+  --color-obsidian-800: #1c202c;
+  --color-obsidian-700: #272c3d;
+  --color-gold-400: #e5be67;
+  --color-gold-500: #c89b3c;
+  --color-gold-600: #9f7726;
+  --color-poe-unique: #af6025;
+  --color-poe-rare: #f6e07a;
+  --color-poe-magic: #8888ff;
+  --color-poe-currency: #aa9e82;
+  --color-poe-gem: #1ba29b;
+}
+
+:root {
+  color-scheme: dark;
+  font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+}
+
+.app-drag-region {
+  -webkit-app-region: drag;
+}
+
+.app-no-drag {
+  -webkit-app-region: no-drag;
+}
+
+/* Custom sleek dark scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: rgba(17, 19, 26, 0.4);
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(113, 113, 122, 0.35);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(200, 155, 60, 0.55);
+}

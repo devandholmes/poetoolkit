@@ -1,0 +1,39 @@
+# Changelog
+
+All notable changes to **PoEToolkit** are documented in this file.
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [1.0.0] — 2026-12-15
+
+Official public open-source debut of **PoEToolkit** (MIT License) for Path of Exile 2.
+
+### Added
+- **Modular Plugin Architecture (`@poetoolkit/core` + Renderer Plugin Host)**:
+  - Decoupled `PluginRegistry` with full lifecycle hooks (`onInit`, `onEnable`, `onDisable`, `onConfigChange`, `onDispose`), topological dependency resolution, cascade disabling, Zod-validated isolated per-plugin configuration, and fault isolation.
+  - Migrated all three core features into standalone, runtime-toggleable plugins:
+    1. **Marketplace & Price Checker** (`price-check`, `Ctrl+D`)
+    2. **Stash & NPC Vendor Regex Search** (`regex-builder`, `Ctrl+R`)
+    3. **Wiki, Boss & Guide Lookup** (`item-lookup`, `Ctrl+K`)
+  - React `<PluginErrorBoundary>` wrapping every plugin panel, in-game HUD widget, and Settings tab.
+- **Tabbed Settings UI**:
+  - Dedicated **General & Plugins** tab featuring the master Installed Plugins manager (live enable/disable switches, permissions, hotkeys, and direct Configure links), overlay anchor presets & memorized sizes, click-to-rebind hotkeys, `Client.txt` watcher, GitHub Auto-Updater, Local SQLite Cache diagnostics, and About v1.0.0 card.
+  - Dynamic per-plugin Settings tabs that appear and disappear automatically as plugins are toggled at runtime.
+- **Custom Visual Identity & Multi-Platform Executable Icons**:
+  - Vector-crafted obsidian-and-gold PoE 2 compass/diamond logo (`assets/icon.svg`) compiled into 1024×1024 PNG, 7-layer Windows `.ico` (16–256px), 7-layer macOS `.icns`, and Linux PNG icon sets via `npm run icons`.
+  - Embedded across Windows NSIS Installer, Windows Portable `.exe`, macOS DMG/ZIP, Linux AppImage/tar.gz, application window chrome, system tray, UI header/About panel, and `README.md`.
+- **Marketplace & Price Checker (`price-check`)**:
+  - PoE 2 clipboard item parser (`Ctrl+Alt+C` with automatic `Ctrl+C` fallback), canonical base-type resolution against `/api/trade2/data/items`, `poe.ninja` live economy sync, expandable Trade2 listings with full Prefix/Suffix tier breakdowns (`P1–P10` / `S1–S10`), and outlier-trimmed Sell Price Estimator.
+  - Automatic PoE 2 league detection via `poe2_production_Config.ini`, `Client.txt`, and GGG active league APIs.
+- **Dual-Target Stash & NPC Vendor Regex Search (`regex-builder`)**:
+  - 3-step visual Base Item + Stat + Preset regex builder respecting PoE 2's 250-character search limit.
+  - Hover-clickable **Town & Vendor Quick Preset Bar** with self-healing OS cursor passthrough watchdog (`<80ms`) and automatic NPC vendor dialogue detection via `Client.txt`.
+  - Click-through **Right-Side Stash Rail Indicators** supporting both Public and Non-Public stash tab layouts with visual calibration.
+- **Wiki, Boss & Guide Lookup (`item-lookup`)**:
+  - Offline Act 1–3 quest bonuses, boss guides, and mechanics codex paired with live `poe2wiki.net` MediaWiki search, inline Quick Read summaries, and multi-database launch buttons (PoE2 Wiki, PoE2DB, Maxroll, Mobalytics, Craft of Exile 2) with custom browser selection.
+- **Core Infrastructure & Hardening**:
+  - Zero-native-addon WAL-mode local SQLite persistence (`node:sqlite`) for settings, plugin configs, UI drafts, stash indexes, and TTL-guarded API caches.
+  - Automated GitHub Releases Updater with HTTPS host allow-listing, path-traversal guards, and `SHA256SUMS.txt` integrity verification.
+  - Cross-platform release packaging script (`scripts/build-release.mjs`) outputting standalone executables and merged `SHA256SUMS.txt`.
+  - Structured developer action logger auto-enabled in `npm run dev` and auto-disabled in packaged/portable builds, with automatic secret/cookie redaction.
+  - Electron `^39.8.10` frameless/transparent DWM hardening (eliminating the Windows white titlebar strip) and strict CSP / navigation / popup guards.
