@@ -28,16 +28,16 @@ export class WindowsPlatformPaths implements IPlatformPaths {
     const programFiles = process.env['ProgramFiles'] || 'C:\\Program Files';
 
     const candidates = new Set<string>([
-      path.join(programFilesX86, 'Steam', 'steamapps', 'common', 'Path of Exile 2', 'logs', 'Client.txt'),
-      path.join(programFiles, 'Steam', 'steamapps', 'common', 'Path of Exile 2', 'logs', 'Client.txt'),
-      path.join(programFilesX86, 'Grinding Gear Games', 'Path of Exile 2', 'logs', 'Client.txt'),
-      path.join(programFiles, 'Grinding Gear Games', 'Path of Exile 2', 'logs', 'Client.txt'),
+      path.win32.join(programFilesX86, 'Steam', 'steamapps', 'common', 'Path of Exile 2', 'logs', 'Client.txt'),
+      path.win32.join(programFiles, 'Steam', 'steamapps', 'common', 'Path of Exile 2', 'logs', 'Client.txt'),
+      path.win32.join(programFilesX86, 'Grinding Gear Games', 'Path of Exile 2', 'logs', 'Client.txt'),
+      path.win32.join(programFiles, 'Grinding Gear Games', 'Path of Exile 2', 'logs', 'Client.txt'),
     ]);
 
     // Parse Steam libraryfolders.vdf to discover custom library drives (e.g. D:\SteamLibrary)
     const vdfLocations = [
-      path.join(programFilesX86, 'Steam', 'steamapps', 'libraryfolders.vdf'),
-      path.join(programFiles, 'Steam', 'steamapps', 'libraryfolders.vdf'),
+      path.win32.join(programFilesX86, 'Steam', 'steamapps', 'libraryfolders.vdf'),
+      path.win32.join(programFiles, 'Steam', 'steamapps', 'libraryfolders.vdf'),
     ];
     for (const vdfPath of vdfLocations) {
       try {
@@ -45,7 +45,7 @@ export class WindowsPlatformPaths implements IPlatformPaths {
           const content = fs.readFileSync(vdfPath, 'utf8');
           for (const libRoot of parseSteamLibraryFolders(content)) {
             candidates.add(
-              path.join(libRoot, 'steamapps', 'common', 'Path of Exile 2', 'logs', 'Client.txt'),
+              path.win32.join(libRoot, 'steamapps', 'common', 'Path of Exile 2', 'logs', 'Client.txt'),
             );
           }
         }
@@ -56,9 +56,9 @@ export class WindowsPlatformPaths implements IPlatformPaths {
 
     // Fallback scan of common library folder conventions across drives D:..H:
     for (const drive of ['D:', 'E:', 'F:', 'G:', 'H:']) {
-      candidates.add(path.join(drive, 'SteamLibrary', 'steamapps', 'common', 'Path of Exile 2', 'logs', 'Client.txt'));
-      candidates.add(path.join(drive, 'Steam', 'steamapps', 'common', 'Path of Exile 2', 'logs', 'Client.txt'));
-      candidates.add(path.join(drive, 'Games', 'Path of Exile 2', 'logs', 'Client.txt'));
+      candidates.add(path.win32.join(drive, 'SteamLibrary', 'steamapps', 'common', 'Path of Exile 2', 'logs', 'Client.txt'));
+      candidates.add(path.win32.join(drive, 'Steam', 'steamapps', 'common', 'Path of Exile 2', 'logs', 'Client.txt'));
+      candidates.add(path.win32.join(drive, 'Games', 'Path of Exile 2', 'logs', 'Client.txt'));
     }
 
     return Array.from(candidates);

@@ -59,15 +59,15 @@ export class WindowsBrowserLauncherAdapter implements IBrowserLauncherAdapter {
     const localAppData = this.env['LOCALAPPDATA'] || '';
 
     const local = (...segments: string[]) =>
-      localAppData ? [path.join(localAppData, ...segments)] : [];
+      localAppData ? [path.win32.join(localAppData, ...segments)] : [];
 
     return [
       {
         id: 'chrome',
         name: 'Google Chrome',
         paths: [
-          path.join(pf, 'Google', 'Chrome', 'Application', 'chrome.exe'),
-          path.join(pfx86, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+          path.win32.join(pf, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+          path.win32.join(pfx86, 'Google', 'Chrome', 'Application', 'chrome.exe'),
           ...local('Google', 'Chrome', 'Application', 'chrome.exe'),
         ],
       },
@@ -75,8 +75,8 @@ export class WindowsBrowserLauncherAdapter implements IBrowserLauncherAdapter {
         id: 'firefox',
         name: 'Mozilla Firefox',
         paths: [
-          path.join(pf, 'Mozilla Firefox', 'firefox.exe'),
-          path.join(pfx86, 'Mozilla Firefox', 'firefox.exe'),
+          path.win32.join(pf, 'Mozilla Firefox', 'firefox.exe'),
+          path.win32.join(pfx86, 'Mozilla Firefox', 'firefox.exe'),
           ...local('Mozilla Firefox', 'firefox.exe'),
         ],
       },
@@ -84,16 +84,16 @@ export class WindowsBrowserLauncherAdapter implements IBrowserLauncherAdapter {
         id: 'edge',
         name: 'Microsoft Edge',
         paths: [
-          path.join(pfx86, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
-          path.join(pf, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+          path.win32.join(pfx86, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+          path.win32.join(pf, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
         ],
       },
       {
         id: 'brave',
         name: 'Brave Browser',
         paths: [
-          path.join(pf, 'BraveSoftware', 'Brave-Browser', 'Application', 'brave.exe'),
-          path.join(pfx86, 'BraveSoftware', 'Brave-Browser', 'Application', 'brave.exe'),
+          path.win32.join(pf, 'BraveSoftware', 'Brave-Browser', 'Application', 'brave.exe'),
+          path.win32.join(pfx86, 'BraveSoftware', 'Brave-Browser', 'Application', 'brave.exe'),
           ...local('BraveSoftware', 'Brave-Browser', 'Application', 'brave.exe'),
         ],
       },
@@ -102,7 +102,7 @@ export class WindowsBrowserLauncherAdapter implements IBrowserLauncherAdapter {
         name: 'Vivaldi',
         paths: [
           ...local('Vivaldi', 'Application', 'vivaldi.exe'),
-          path.join(pf, 'Vivaldi', 'Application', 'vivaldi.exe'),
+          path.win32.join(pf, 'Vivaldi', 'Application', 'vivaldi.exe'),
         ],
       },
       {
@@ -119,14 +119,14 @@ export class WindowsBrowserLauncherAdapter implements IBrowserLauncherAdapter {
         paths: [
           ...local('Programs', 'Opera', 'opera.exe'),
           ...local('Programs', 'Opera', 'launcher.exe'),
-          path.join(pf, 'Opera', 'launcher.exe'),
+          path.win32.join(pf, 'Opera', 'launcher.exe'),
         ],
       },
       {
         id: 'zen',
         name: 'Zen Browser',
         paths: [
-          path.join(pf, 'Zen Browser', 'zen.exe'),
+          path.win32.join(pf, 'Zen Browser', 'zen.exe'),
           ...local('Zen Browser', 'zen.exe'),
         ],
       },
@@ -134,7 +134,7 @@ export class WindowsBrowserLauncherAdapter implements IBrowserLauncherAdapter {
         id: 'floorp',
         name: 'Floorp',
         paths: [
-          path.join(pf, 'Ablaze Floorp', 'floorp.exe'),
+          path.win32.join(pf, 'Ablaze Floorp', 'floorp.exe'),
           ...local('Ablaze Floorp', 'floorp.exe'),
         ],
       },
@@ -189,7 +189,7 @@ export class WindowsBrowserLauncherAdapter implements IBrowserLauncherAdapter {
       if (this.existsSyncFn(options.customExecutablePath)) {
         try {
           this.spawnDetachedFn(options.customExecutablePath, [url]);
-          return { ok: true, browserUsed: path.basename(options.customExecutablePath) };
+          return { ok: true, browserUsed: path.win32.basename(options.customExecutablePath) };
         } catch (err) {
           return {
             ok: false,
