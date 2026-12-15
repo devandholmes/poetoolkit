@@ -119,6 +119,11 @@ export interface PluginManifest {
    */
   trayLabel?: string;
   /**
+   * `Client.txt` events that open this plugin's panel over the game automatically, as its hotkey
+   * would. Requires `hotkeyAction`. See {@link PluginAutoOpenTrigger} for when a trigger fires.
+   */
+  autoOpenTriggers?: PluginAutoOpenTrigger[];
+  /**
    * IDs of plugins that must be enabled before this plugin can be enabled.
    *
    * Dependencies are initialized first; disabling a dependency cascade-disables this plugin.
@@ -127,6 +132,37 @@ export interface PluginManifest {
   dependencies?: string[];
   /** Capabilities the plugin uses, displayed to users for transparency. */
   permissions?: PluginPermission[];
+}
+
+/**
+ * `Client.txt` event types a {@link PluginAutoOpenTrigger} can react to (the `type` of a
+ * `GameLogEvent` from `@poetoolkit/native-os`).
+ */
+export type PluginAutoOpenEventType = 'zone-entered' | 'vendor-interaction' | 'whisper';
+
+/**
+ * Declares that a `Client.txt` event opens the plugin's panel, listed in
+ * {@link PluginManifest.autoOpenTriggers}.
+ *
+ * The host fires a trigger only while the plugin is enabled, its `configToggle` (if any) is
+ * `true`, and the overlay is attached to the game in click-through `hud-passthrough` mode, so
+ * it never steals focus from an open panel or the Companion window. It then opens the panel
+ * exactly like the plugin's hotkey, with `panelParams` added to the `event:hotkeyTriggered`
+ * payload. {@link findAutoOpenTrigger} implements the plugin-side checks.
+ */
+export interface PluginAutoOpenTrigger {
+  /** Event type that opens the panel. */
+  gameLogEvent: PluginAutoOpenEventType;
+  /**
+   * Name of a boolean field of the plugin's config that lets users switch the trigger off. The
+   * trigger fires only while that field is `true`. Omit to always fire.
+   */
+  configToggle?: string;
+  /**
+   * Extra fields for the `event:hotkeyTriggered` payload, read by the plugin's panel (the regex
+   * builder reads `preferredRegexTarget`). They never override `action` or `activeModule`.
+   */
+  panelParams?: Readonly<Record<string, string>>;
 }
 
 /**

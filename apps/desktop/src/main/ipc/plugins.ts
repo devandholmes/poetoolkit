@@ -2,15 +2,13 @@
  * IPC: plugin listing, enable/disable, config update, and config reset (`plugins:*`).
  *
  * These handlers are plugin-agnostic: they validate the payload, call the
- * {@link PluginRegistry}, persist `settings.plugins` (plus any legacy mirror, see
- * `legacy-settings.ts`), and never throw to the renderer. Failures come back as
+ * {@link PluginRegistry}, persist `settings.plugins`, and never throw to the renderer. Failures come back as
  * `{ ok: false, error }` with the unchanged snapshots.
  *
  * @module
  */
 import type { MainContext } from '../context.js';
 import type { PluginMutationResult } from '../ipc-contract.js';
-import { persistPluginConfig } from '../legacy-settings.js';
 import { createHandleIpc } from './handle-ipc.js';
 
 /**
@@ -76,8 +74,8 @@ export function registerPluginHandlers(ctx: MainContext): void {
         };
       }
       try {
-        const snap = await registry.updatePluginConfig(pluginId, patch);
-        const nextSettings = persistPluginConfig(ctx, pluginId, snap.config);
+        await registry.updatePluginConfig(pluginId, patch);
+        const nextSettings = settings.update({ plugins: registry.exportPersistedStates() });
         return {
           ok: true,
           plugins: registry.listSnapshots(),
@@ -107,8 +105,8 @@ export function registerPluginHandlers(ctx: MainContext): void {
         };
       }
       try {
-        const snap = await registry.resetPluginConfig(pluginId);
-        const nextSettings = persistPluginConfig(ctx, pluginId, snap.config);
+        await registry.resetPluginConfig(pluginId);
+        const nextSettings = settings.update({ plugins: registry.exportPersistedStates() });
         return {
           ok: true,
           plugins: registry.listSnapshots(),

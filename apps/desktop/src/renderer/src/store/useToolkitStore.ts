@@ -9,6 +9,8 @@ import {
   DEFAULT_APP_SETTINGS,
   POE2_SAMPLE_ITEMS,
   POETOOLKIT_VERSION,
+  REGEX_SEARCH_PLUGIN,
+  selectPluginConfig,
   type AppSettings,
   type CodexCategory,
   type EconomySnapshot,
@@ -438,7 +440,8 @@ export const useToolkitStore = create<ToolkitState>((set, get) => ({
 
     api.onGameLogEvent((ev: GameLogEvent) => {
       if (ev.type === 'zone-entered') {
-        const shouldClear = get().settings.stashSearch.autoClearOnZoneLeave;
+        const shouldClear = selectPluginConfig(get().plugins, REGEX_SEARCH_PLUGIN)
+          .autoClearStashOnZoneLeave;
         set((state) => ({
           currentZone: ev.zoneName,
           activeStashRegex: shouldClear ? '' : state.activeStashRegex,

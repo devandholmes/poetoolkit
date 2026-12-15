@@ -107,6 +107,13 @@ export const REGEX_SEARCH_PLUGIN = definePlugin<RegexSearchPluginConfig>({
     hotkeyAction: 'regexBuilder',
     defaultHotkey: 'Ctrl+R',
     trayLabel: 'Stash & Vendor Regex',
+    autoOpenTriggers: [
+      {
+        gameLogEvent: 'vendor-interaction',
+        configToggle: 'autoOpenOnVendorDialogue',
+        panelParams: { preferredRegexTarget: 'vendor' },
+      },
+    ],
     permissions: ['clipboard', 'trade-api', 'game-log', 'overlay-hud'],
   },
   configSchema: RegexSearchPluginConfigSchema,

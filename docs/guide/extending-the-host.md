@@ -89,8 +89,8 @@ subscription lives in `apps/desktop/src/main/bridge-events.ts`, which also forwa
 the renderer (`onGameLogEvent`). Add Main-side reactions there. Guard plugin-specific reactions
 with `ctx.registry.isEnabled(id)` and read config with `ctx.registry.getConfig<T>(id)`. The
 regex plugin's "open on vendor dialogue" automation is the reference example for the guard and
-the overlay hand-off; it reads its toggle from the legacy `settings.vendorAutomation` mirror
-(see `legacy-settings.ts`), whereas a new plugin reads its own config.
+the overlay hand-off. To simply open your panel on an event, declare it in
+`manifest.autoOpenTriggers` instead ({js:obj}`PluginAutoOpenTrigger`): no host code needed.
 
 ## Add a native OS capability
 

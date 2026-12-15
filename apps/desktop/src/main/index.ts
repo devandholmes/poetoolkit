@@ -5,7 +5,7 @@
  * The Main process is split into focused modules that all receive one explicit `MainContext`
  * (`context.ts`): `bootstrap.ts` (startup order), `ipc/` (one `register…Handlers(ctx)` per channel
  * area), `services/` (economy, leagues, stash, account, startup tasks), `hotkeys.ts`, `tray.ts`,
- * `bridge-events.ts`, `window.ts`, `legacy-settings.ts`, and `diagnostics.ts`.
+ * `bridge-events.ts`, `window.ts`, `settings-migrations.ts`, and `diagnostics.ts`.
  *
  * @module
  */

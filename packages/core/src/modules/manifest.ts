@@ -165,7 +165,13 @@ export const SavedRegexPresetSchema = z.object({
   createdAtMs: z.number(),
 });
 
-/** Schema of host-level NPC vendor automation toggles. */
+/**
+ * Schema of the legacy NPC vendor automation toggles.
+ *
+ * @deprecated Superseded by the `regex-builder` plugin config ({@link RegexSearchPluginConfig}).
+ * Still parsed so the host's one-time settings migration can copy old values into that config;
+ * nothing reads or writes it afterwards.
+ */
 export const VendorAutomationConfigSchema = z.object({
   /** Auto-shows the sleek hover-clickable Quick Vendor Preset Dock whenever inside a PoE 2 Town or Hideout */
   autoShowTownPresetBar: z.boolean().default(true),
@@ -197,9 +203,11 @@ export const StashSearchConfigSchema = z.object({
   tabOrder: z.array(z.string()).default([]),
   /** Computed or explicit 0-based row indices per tab name */
   tabRowMap: z.record(z.string(), z.number().int().min(0).max(200)).default({}),
+  /** Deprecated: superseded by the `regex-builder` config `showStashOverlayArrows` (read only by the one-time settings migration). */
   showOverlayArrows: z.boolean().default(true),
+  /** Deprecated: superseded by the `regex-builder` config `autoClearStashOnZoneLeave` (read only by the one-time settings migration). */
   autoClearOnZoneLeave: z.boolean().default(true),
-  /** Automatically background-sync public stash when cached SQLite snapshot exceeds TTL */
+  /** Deprecated: superseded by the `regex-builder` config `autoSyncPublicStashOnStartup` (read only by the one-time settings migration). */
   autoSyncOnStartup: z.boolean().default(true),
   rail: StashRailCalibrationSchema.default({}),
 });
@@ -249,12 +257,14 @@ export const AppSettingsSchema = z.object({
   savedRegexPresets: z.array(SavedRegexPresetSchema).default([]),
   /** Public-stash search settings. */
   stashSearch: StashSearchConfigSchema.default({}),
-  /** NPC vendor automation toggles. */
+  /** Deprecated legacy vendor toggles; superseded by the `regex-builder` plugin config. */
   vendorAutomation: VendorAutomationConfigSchema.default({}),
   /** GitHub Releases auto-update settings. */
   updates: UpdateConfigSchema.default({}),
   /** Persisted enabled state and isolated per-plugin settings keyed by PluginManifest.id */
   plugins: z.record(z.string(), PluginPersistedEntrySchema).default({}),
+  /** IDs of the one-time settings migrations the host has already applied (never re-run). */
+  appliedMigrations: z.array(z.string()).default([]),
 });
 
 /** Validated host settings, inferred from {@link AppSettingsSchema}. */
@@ -265,7 +275,11 @@ export type HotkeyConfig = z.infer<typeof HotkeyConfigSchema>;
 export type PanelLayouts = z.infer<typeof PanelLayoutsSchema>;
 /** Public-stash search settings, inferred from {@link StashSearchConfigSchema}. */
 export type StashSearchConfig = z.infer<typeof StashSearchConfigSchema>;
-/** Vendor automation toggles, inferred from {@link VendorAutomationConfigSchema}. */
+/**
+ * Legacy vendor automation toggles, inferred from {@link VendorAutomationConfigSchema}.
+ *
+ * @deprecated Read the `regex-builder` plugin config ({@link RegexSearchPluginConfig}) instead.
+ */
 export type VendorAutomationConfig = z.infer<typeof VendorAutomationConfigSchema>;
 /** Auto-update settings, inferred from {@link UpdateConfigSchema}. */
 export type UpdateConfig = z.infer<typeof UpdateConfigSchema>;

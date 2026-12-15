@@ -3,6 +3,8 @@ import { SlidersHorizontal, Store, X, Zap } from 'lucide-react';
 import {
   DEFAULT_STARTER_REGEX_PRESETS,
   isPoE2VendorHubZone,
+  REGEX_SEARCH_PLUGIN,
+  selectPluginConfig,
   type SavedRegexPreset,
 } from '@poetoolkit/core';
 import { useToolkitStore } from '../store/useToolkitStore.js';
@@ -25,6 +27,7 @@ import { logUiAction } from '../lib/debug-log.js';
 export function TownVendorPresetBar() {
   const {
     settings,
+    plugins,
     currentZone,
     stashSnapshot,
     setActiveTab,
@@ -48,7 +51,7 @@ export function TownVendorPresetBar() {
 
   const inVendorHub = isPoE2VendorHubZone(currentZone);
   const visible =
-    settings.vendorAutomation.autoShowTownPresetBar &&
+    selectPluginConfig(plugins, REGEX_SEARCH_PLUGIN).autoShowTownPresetBar &&
     inVendorHub &&
     dismissedZone !== currentZone;
 

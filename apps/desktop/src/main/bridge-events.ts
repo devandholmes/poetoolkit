@@ -4,25 +4,63 @@
  *
  * @module
  */
+import type { BrowserWindow } from 'electron';
+import { findAutoOpenTrigger, type ToolModuleId } from '@poetoolkit/core';
 import type { GameLogEvent } from '@poetoolkit/native-os';
 import { sendToRenderer, type MainContext } from './context.js';
 import type { HotkeyTriggeredEvent } from './ipc-contract.js';
 import { focusMainWindowSoon } from './window.js';
 
 /**
+ * Opens the panel of the plugin whose `manifest.autoOpenTriggers` reacts to `event`
+ * (see `findAutoOpenTrigger`), but only while the overlay is attached to the game in
+ * click-through `hud-passthrough` mode. The panel opens like the plugin's hotkey: an
+ * `event:hotkeyTriggered` carrying the trigger's `panelParams`, then `interactive` mode and
+ * focus.
+ *
+ * @param ctx - Host context.
+ * @param mainWindow - The live overlay window.
+ * @param event - The game-log event that occurred.
+ * @returns `true` when a panel was opened.
+ */
+export function openPanelForGameLogEvent(
+  ctx: MainContext,
+  mainWindow: BrowserWindow,
+  event: GameLogEvent,
+): boolean {
+  const { nativeBridge } = ctx;
+  const match = findAutoOpenTrigger(ctx.registry.listSnapshots(), event.type);
+  if (!match || !nativeBridge.overlay.getStatus().gameAttached) return false;
+  const status = nativeBridge.overlay.getStatus();
+  if (status.mode !== 'hud-passthrough') return false;
+
+  const { manifest } = match.plugin;
+  ctx.log('info', 'OVERLAY', 'plugin:auto-open', {
+    pluginId: manifest.id,
+    gameLogEvent: event.type,
+  });
+  mainWindow.webContents.send('event:hotkeyTriggered', {
+    ...match.trigger.panelParams,
+    action: manifest.hotkeyAction!,
+    activeModule: manifest.id as ToolModuleId,
+  } as HotkeyTriggeredEvent);
+  nativeBridge.overlay.setMode('interactive');
+  focusMainWindowSoon(ctx);
+  return true;
+}
+
+/**
  * Subscribes to the native bridge:
  *
  * - overlay status changes are pushed as `event:overlayStatus`;
- * - every game-log event is logged and pushed as `event:gameLog`, and `zone-entered` updates
- *   `ctx.state.currentZone`;
- * - a `vendor-interaction` while the game is attached in `hud-passthrough` mode opens the
- *   `regex-builder` panel in vendor mode, when that plugin is enabled and its
- *   `autoOpenOnVendorDialogue` toggle (mirrored to `settings.vendorAutomation`) is on.
+ * - every game-log event is logged and pushed as `event:gameLog`, `zone-entered` updates
+ *   `ctx.state.currentZone`, and plugin auto-open triggers run through
+ *   {@link openPanelForGameLogEvent} (the regex builder opens in vendor mode on NPC dialogue).
  *
  * @param ctx - Host context.
  */
 export function subscribeBridgeEvents(ctx: MainContext): void {
-  const { nativeBridge, registry, settings } = ctx;
+  const { nativeBridge } = ctx;
 
   nativeBridge.overlay.onStatusChange((status) => {
     sendToRenderer(ctx, 'event:overlayStatus', status);
@@ -36,25 +74,7 @@ export function subscribeBridgeEvents(ctx: MainContext): void {
     const mainWindow = ctx.getMainWindow();
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send('event:gameLog', event);
-
-      if (
-        event.type === 'vendor-interaction' &&
-        registry.isEnabled('regex-builder') &&
-        settings.get().vendorAutomation.autoOpenOnVendorDialogue &&
-        nativeBridge.overlay.getStatus().gameAttached
-      ) {
-        const status = nativeBridge.overlay.getStatus();
-        if (status.mode === 'hud-passthrough') {
-          ctx.log('info', 'OVERLAY', 'vendor:auto-open', { npcName: event.npcName });
-          mainWindow.webContents.send('event:hotkeyTriggered', {
-            action: 'regexBuilder',
-            activeModule: 'regex-builder',
-            preferredRegexTarget: 'vendor',
-          } satisfies HotkeyTriggeredEvent);
-          nativeBridge.overlay.setMode('interactive');
-          focusMainWindowSoon(ctx);
-        }
-      }
+      openPanelForGameLogEvent(ctx, mainWindow, event);
     }
   });
 }

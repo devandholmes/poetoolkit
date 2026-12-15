@@ -3,6 +3,7 @@
  *
  * @module
  */
+import { REGEX_SEARCH_PLUGIN, selectPluginConfig } from '@poetoolkit/core';
 import { UPDATE_CHECK_TTL_MS } from '../constants.js';
 import type { MainContext } from '../context.js';
 import { detectPoeAccountSilent } from './account.js';
@@ -12,7 +13,8 @@ import { syncStashWithSqliteCache } from './stash.js';
 
 /**
  * Zero-friction startup automation, fire-and-forget: detects the league (refreshing an expired
- * economy cache), then detects the account name or background-syncs a stale public stash; loads
+ * economy cache), then detects the account name or, when the `regex-builder` config's
+ * `autoSyncPublicStashOnStartup` is on, background-syncs a stale public stash; loads
  * expired Trade2 registries; and runs the throttled GitHub release check.
  *
  * @param ctx - Host context.
@@ -25,9 +27,10 @@ export function runZeroFrictionStartupAutomation(
   const { settings, localDb } = ctx;
   void syncAndAutoDetectLeague(ctx, false).then(() => {
     const cfg = settings.get();
+    const regexCfg = selectPluginConfig(ctx.registry.listSnapshots(), REGEX_SEARCH_PLUGIN);
     if (!cfg.stashSearch.accountName) {
       void detectPoeAccountSilent(ctx);
-    } else if (cfg.stashSearch.autoSyncOnStartup) {
+    } else if (regexCfg.autoSyncPublicStashOnStartup) {
       void syncStashWithSqliteCache(ctx, cfg.stashSearch.accountName, false);
     }
   });

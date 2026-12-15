@@ -59,6 +59,20 @@ describe('built-in plugin wiring', () => {
     }
   });
 
+  it('gives auto-open triggers a hotkey and an existing boolean config toggle', () => {
+    for (const { manifest, defaultConfig } of BUILTIN_PLUGINS) {
+      for (const trigger of manifest.autoOpenTriggers ?? []) {
+        expect(manifest.hotkeyAction, `${manifest.id}: auto-open needs a hotkeyAction`).toBeTruthy();
+        if (trigger.configToggle) {
+          const value = (defaultConfig as Record<string, unknown>)[trigger.configToggle];
+          expect(typeof value, `${manifest.id}: ${trigger.configToggle} must be boolean`).toBe(
+            'boolean',
+          );
+        }
+      }
+    }
+  });
+
   it('validates every default config against its schema', () => {
     for (const plugin of BUILTIN_PLUGINS) {
       expect(plugin.configSchema.safeParse(plugin.defaultConfig).success, plugin.manifest.id).toBe(

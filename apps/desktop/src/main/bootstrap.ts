@@ -34,11 +34,11 @@ import { createDesktopDebugLogger, type DesktopDebugLoggerHandle } from './debug
 import { runScreenshotCapture, runSmokeTest } from './diagnostics.js';
 import { handleHotkeyAction, registerHotkeys } from './hotkeys.js';
 import { registerIpcHandlers } from './ipc/index.js';
-import { buildInitialPluginStates } from './legacy-settings.js';
 import { hydrateServicesFromSqlite } from './services/economy.js';
 import { electronNetFetch } from './services/net-fetch.js';
 import { runZeroFrictionStartupAutomation } from './services/startup.js';
 import { loadInitialStashSnapshot } from './services/stash.js';
+import { runSettingsMigrations } from './settings-migrations.js';
 import { JsonSettingsStore } from './settings-store.js';
 import { createTray, type TrayController } from './tray.js';
 import { DesktopUpdateManager } from './updater.js';
@@ -96,7 +96,8 @@ function installPackagedContentSecurityPolicy(): void {
 /**
  * Starts the Main process. Call once, after `app.whenReady()`.
  *
- * Order: dev logger and (packaged) CSP; native bridge; SQLite and settings; plugin registry;
+ * Order: dev logger and (packaged) CSP; native bridge; SQLite, settings, and one-time settings
+ * migrations; plugin registry;
  * network services hydrated from SQLite; IPC handlers, window, tray, and bridge events; overlay
  * attach, input start, and hotkeys; `Client.txt` tailing; then either an isolated capture or
  * smoke-test run, or the background startup tasks.
@@ -141,14 +142,19 @@ export async function bootstrap(resources: MainResources): Promise<void> {
     ? 'C:\\Program Files (x86)\\Steam\\steamapps\\common\\Path of Exile 2\\logs\\Client.txt'
     : nativeBridge.paths.findDefaultClientLogPath();
   const settings = new JsonSettingsStore(userDataDir, defaultLog, localDb);
+  const migration = runSettingsMigrations(settings.get());
+  if (migration) {
+    settings.update(migration.patch);
+    log('info', 'APP', 'settings:migrated', { applied: migration.applied });
+  }
 
   let mainWindow: BrowserWindow | null = null;
   const windowRef = { getMainWindow: () => mainWindow };
 
-  // Initialize the Plugin Registry, seeding mirrored plugins from their legacy settings fields
+  // Initialize the Plugin Registry from the persisted plugin states
   const registry = createDefaultPluginRegistry(debug.logger);
   resources.registry = registry;
-  await registry.initializeAll(buildInitialPluginStates(settings.get()));
+  await registry.initializeAll(settings.get().plugins);
   settings.update({ plugins: registry.exportPersistedStates() });
   registry.onChange((snapshots) => {
     sendToRenderer(windowRef, 'event:pluginsChanged', snapshots);

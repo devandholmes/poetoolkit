@@ -76,7 +76,8 @@ poetoolkit/
 │   │   ├── tray.ts        # Tray icon; plugin entries generated from manifests
 │   │   ├── bridge-events.ts   # Overlay status and Client.txt events → renderer
 │   │   ├── window.ts      # Hardened overlay BrowserWindow
-│   │   ├── legacy-settings.ts # regex-builder config ↔ legacy settings mirror
+│   │   ├── settings-migrations.ts # One-time AppSettings migrations (appliedMigrations)
+│   │   ├── testing/       # electron mock + fake MainContext for *.test.ts
 │   │   ├── diagnostics.ts # Smoke test and screenshot capture runs
 │   │   └── ipc-contract.ts, settings-store.ts, updater.ts, debug-logger.ts
 │   ├── preload/           # contextBridge → window.poetoolkit
@@ -163,10 +164,11 @@ Instead, `bootstrap.ts` builds one {js:obj}`MainContext` (the plugin registry, s
 Plugin toggles and hotkey changes reach the hotkey and tray modules through
 `ctx.registerHotkeys()` and `ctx.refreshTrayMenu()`, so the IPC handlers do not import them.
 
-The generic plugin IPC handlers name no plugin. One legacy coupling remains, isolated in
-`legacy-settings.ts`: the `regex-builder` config is mirrored into `settings.vendorAutomation`
-and `settings.stashSearch`, because Main, several renderer components, and
-`RegexBuilderPanel` (which writes two of those fields directly) still read the legacy fields.
+The generic plugin IPC handlers name no plugin. Plugin reactions to `Client.txt` events are
+declared in `manifest.autoOpenTriggers` and resolved with {js:obj}`findAutoOpenTrigger`. The
+`regex-builder` toggles live only in its plugin config; the deprecated `settings.vendorAutomation`
+and `stashSearch` toggle fields are read once by `settings-migrations.ts` and never again.
+Main-process modules are unit-tested with the fakes in `main/testing/`.
 
 ### Startup
 
@@ -178,7 +180,7 @@ and `settings.stashSearch`, because Main, several renderer components, and
 3. Open {js:obj}`LocalSqliteStore` (`<userData>/poetoolkit.sqlite`, WAL), prune expired API
    cache rows, and load settings (SQLite `kv_state` with a `settings.json` mirror).
 4. {js:obj}`createDefaultPluginRegistry`, then {js:obj}`PluginRegistry.initializeAll` with
-   `settings.plugins` (mirrored plugins are seeded from their legacy settings fields); persist
+   `settings.plugins` (after the one-time `settings-migrations.ts`); persist
    the result with {js:obj}`PluginRegistry.exportPersistedStates` and forward every
    {js:obj}`PluginRegistry.onChange` to the renderer as `event:pluginsChanged`.
 5. Construct the network services (poe.ninja, Trade2, public stash, wiki, updater) on Electron
