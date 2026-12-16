@@ -5,6 +5,8 @@
     "packages/native-os/src/index.ts",
     "apps/desktop/src/renderer/src/plugins/types.ts",
     "apps/desktop/src/main/ipc-contract.ts",
+    "apps/desktop/src/main/context.ts",
+    "apps/desktop/src/main/ipc/handle-ipc.ts",
     "apps/desktop/src/renderer/src/store/useToolkitStore.ts"
   ],
   "tsconfig": "tsconfig.docs.json",

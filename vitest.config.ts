@@ -10,7 +10,12 @@ export default defineConfig({
   },
   test: {
     // docs/examples holds the tutorial plugin; testing it keeps the plugin guide honest.
-    include: ['packages/*/src/**/*.test.ts', 'docs/examples/**/*.test.ts'],
+    // Electron Main modules are unit-tested with fakes (apps/desktop/src/main/testing/).
+    include: [
+      'packages/*/src/**/*.test.ts',
+      'docs/examples/**/*.test.ts',
+      'apps/desktop/src/main/**/*.test.ts',
+    ],
     environment: 'node',
     coverage: {
       provider: 'v8',

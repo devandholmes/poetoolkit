@@ -29,6 +29,8 @@ export * from './plugins/types.js';
 export * from './plugins/errors.js';
 export * from './plugins/define.js';
 export * from './plugins/hotkeys.js';
+export * from './plugins/auto-open.js';
+export * from './plugins/snapshots.js';
 export * from './plugins/registry.js';
 export * from './plugins/builtins.js';
 export * from './modules/manifest.js';

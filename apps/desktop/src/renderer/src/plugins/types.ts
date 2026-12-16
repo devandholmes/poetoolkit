@@ -86,6 +86,16 @@ export interface RendererPluginDescriptor<TConfig = Record<string, unknown>> {
    * enabled (example: the Stash Rail arrows).
    */
   OverlayBackdropWidgetComponent?: ComponentType;
+  /**
+   * Optional full-window calibration surface (example: the Stash Rail calibrator), mounted while
+   * the store's `stashCalibrating` flag ({@link ToolkitState}) is `true` and the plugin is
+   * enabled. In interactive mode it replaces the floating cards; in Companion mode it is drawn
+   * over the window.
+   *
+   * At most one enabled plugin should declare it. While no enabled plugin does, the host resets
+   * `stashCalibrating` to `false`, so disabling the plugin ends calibration.
+   */
+  CalibrationOverlayComponent?: ComponentType;
 }
 
 /**

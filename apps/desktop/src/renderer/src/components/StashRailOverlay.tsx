@@ -20,6 +20,8 @@ import {
   DEFAULT_STASH_RAIL_CALIBRATION,
   evaluateRegexAgainstStash,
   mergePublicTabOrder,
+  REGEX_SEARCH_PLUGIN,
+  selectPluginConfig,
   type StashRailCalibration,
 } from '@poetoolkit/core';
 import { useToolkitStore } from '../store/useToolkitStore.js';
@@ -38,11 +40,13 @@ import { cn } from '../lib/utils.js';
  * - If 0 items match (or search is empty): renders `null` (displays nothing on screen).
  */
 export function StashRailIndicators() {
-  const { settings, stashSnapshot, activeStashRegex, stashRailScrollOffset } = useToolkitStore();
+  const { settings, plugins, stashSnapshot, activeStashRegex, stashRailScrollOffset } =
+    useToolkitStore();
+  const showArrows = selectPluginConfig(plugins, REGEX_SEARCH_PLUGIN).showStashOverlayArrows;
   const rail = settings.stashSearch.rail;
 
   const evaluation = useMemo(() => {
-    if (!settings.stashSearch.showOverlayArrows || !stashSnapshot || !activeStashRegex.trim()) {
+    if (!showArrows || !stashSnapshot || !activeStashRegex.trim()) {
       return null;
     }
     return evaluateRegexAgainstStash(
@@ -58,7 +62,7 @@ export function StashRailIndicators() {
       },
     );
   }, [
-    settings.stashSearch.showOverlayArrows,
+    showArrows,
     settings.stashSearch.tabOrder,
     settings.stashSearch.tabRowMap,
     settings.stashSearch.publicRowIndices,

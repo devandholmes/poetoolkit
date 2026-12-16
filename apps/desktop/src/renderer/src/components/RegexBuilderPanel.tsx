@@ -40,6 +40,8 @@ import {
   POE2_ITEM_STATS_CATALOG,
   POE2_REGEX_MAX_LENGTH,
   POE2_SAMPLE_ITEMS,
+  REGEX_SEARCH_PLUGIN,
+  selectPluginConfig,
   suggestItemPresetName,
   testPoE2RegexMatch,
   type PoE2BaseItemEntry,
@@ -69,6 +71,7 @@ const STAT_BY_ID = new Map(POE2_ITEM_STATS_CATALOG.map((s) => [s.id, s]));
 export function RegexBuilderPanel() {
   const {
     settings,
+    plugins,
     stashSnapshot,
     stashSyncing,
     stashDetectingAccount,
@@ -83,11 +86,12 @@ export function RegexBuilderPanel() {
     importStashSnapshotFile,
     clearStashSnapshot,
     updateStashSearchConfig,
-    updateSettings,
+    updatePluginConfig,
     updateRegexDraft,
     loadStarterRegexPresets,
     showToast,
   } = useToolkitStore();
+  const regexCfg = selectPluginConfig(plugins, REGEX_SEARCH_PLUGIN);
 
   // Persisted draft state in Zustand -> NEVER resets when opening/closing the overlay!
   const {
@@ -618,13 +622,10 @@ export function RegexBuilderPanel() {
             <label className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 font-medium text-zinc-200">
               <input
                 type="checkbox"
-                checked={settings.vendorAutomation.autoShowTownPresetBar}
+                checked={regexCfg.autoShowTownPresetBar}
                 onChange={(e) =>
-                  void updateSettings({
-                    vendorAutomation: {
-                      ...settings.vendorAutomation,
-                      autoShowTownPresetBar: e.target.checked,
-                    },
+                  void updatePluginConfig(REGEX_SEARCH_PLUGIN.manifest.id, {
+                    autoShowTownPresetBar: e.target.checked,
                   })
                 }
                 className="accent-emerald-500"
@@ -703,18 +704,18 @@ export function RegexBuilderPanel() {
                 {stashSnapshot && stashSnapshot.items.length > 0 && (
                   <button
                     onClick={() =>
-                      void updateStashSearchConfig({
-                        showOverlayArrows: !settings.stashSearch.showOverlayArrows,
+                      void updatePluginConfig(REGEX_SEARCH_PLUGIN.manifest.id, {
+                        showStashOverlayArrows: !regexCfg.showStashOverlayArrows,
                       })
                     }
                     className={cn(
                       'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-semibold',
-                      settings.stashSearch.showOverlayArrows
+                      regexCfg.showStashOverlayArrows
                         ? 'border-amber-500/45 bg-amber-500/15 text-amber-200'
                         : 'border-zinc-700 bg-obsidian-900 text-zinc-400',
                     )}
                   >
-                    {settings.stashSearch.showOverlayArrows ? (
+                    {regexCfg.showStashOverlayArrows ? (
                       <Eye className="h-3 w-3" />
                     ) : (
                       <EyeOff className="h-3 w-3" />

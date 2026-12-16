@@ -88,7 +88,13 @@ The {js:obj}`PluginManifest` fields that matter most:
   layout, and the navigation tab. Renaming it loses users' settings.
 - `defaultEnabled` applies only to fresh installs; afterwards the user's choice is persisted.
 - `permissions` are shown to users on the plugin card. Declare everything the plugin touches.
-- `hotkeyAction` / `defaultHotkey` give the plugin a rebindable hotkey (see step 7).
+- `hotkeyAction` / `defaultHotkey` give the plugin a rebindable hotkey (see step 7), and
+  `trayLabel` names its entry in the tray menu.
+- `autoOpenTriggers` open the plugin's panel when a game log event arrives while the plugin is
+  enabled and the overlay is attached in HUD mode. Each {js:obj}`PluginAutoOpenTrigger` names the
+  `gameLogEvent`; its optional `configToggle` names a boolean field of the plugin's config that
+  must be `true`, and its `panelParams` are added to the `event:hotkeyTriggered` payload. A
+  trigger needs a `hotkeyAction`, since the panel opens as if its hotkey were pressed.
 
 The hooks are all optional and may be `async`:
 
@@ -370,7 +376,8 @@ Things to know about the renderer side:
 
 That is all. Main registers the accelerator only while the plugin is enabled
 ({js:obj}`resolveHotkeyBindings`), and when it fires, opens the panel whose module ID is the
-plugin ID. Users can rebind it in Settings → Hotkeys. The wiring test fails if `defaultHotkey`
+plugin ID. The tray menu gets an entry that does the same, labelled with the manifest's
+`trayLabel` (or its `name`) and greyed out while the plugin is disabled. Users can rebind it in Settings → Hotkeys. The wiring test fails if `defaultHotkey`
 and the schema default disagree, or if two plugins claim the same action.
 
 ## Step 8: Verify

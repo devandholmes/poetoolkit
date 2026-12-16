@@ -19,7 +19,7 @@ PoEToolkit is a TypeScript npm-workspaces monorepo. Dependencies point one way:
 | `packages/core/src/overlay/layout.ts` | `@poetoolkit/core` | `OverlayPanelId`, `DEFAULT_PANEL_LAYOUTS`, `PANEL_SIZE_LIMITS`, `computePanelRect` | Pure TypeScript |
 | `packages/core/src/*` (other) | `@poetoolkit/core` | Item parser, market (Trade2, poe.ninja, rate limiter, estimator), regex, stash, codex, ToS guardrails, logger, updater, `version.ts` | **Zero** `electron` / `node:*` / OS imports |
 | `packages/native-os/src/` | `@poetoolkit/native-os` | OS contracts (`interfaces.ts`), `createNativeOSBridge` (`factory.ts`), Windows adapters (`windows/`), Linux/macOS stubs (`stubs/`), `Client.txt` watcher, `LocalSqliteStore` (`storage/`) | New OS capabilities are declared in `interfaces.ts` first |
-| `apps/desktop/src/main/` | `@poetoolkit/desktop` | Electron bootstrap, IPC handlers, hotkeys, tray (`index.ts`); the typed IPC contract (`ipc-contract.ts`); updater; settings store | Never import `native-os/src/windows/*`; use `createNativeOSBridge()` |
+| `apps/desktop/src/main/` | `@poetoolkit/desktop` | App lifecycle (`index.ts`) and startup order (`bootstrap.ts`); the explicit host context every module receives (`context.ts`: `MainContext`); IPC handlers, one `register…Handlers(ctx)` per channel area (`ipc/`); economy, league, stash, account, and startup services (`services/`); hotkeys (`hotkeys.ts`), tray (`tray.ts`), native-bridge events (`bridge-events.ts`), window (`window.ts`), one-time settings migrations (`settings-migrations.ts`), unit-test fakes (`testing/`), smoke/capture runs (`diagnostics.ts`); the typed IPC contract (`ipc-contract.ts`); updater; settings store | Never import `native-os/src/windows/*`; use `createNativeOSBridge()`. No module-level mutable state: pass `MainContext` |
 | `apps/desktop/src/preload/` | `@poetoolkit/desktop` | `contextBridge` → `window.poetoolkit` | Keep context isolation |
 | `apps/desktop/src/renderer/src/plugins/` | `@poetoolkit/desktop` | `RendererPluginDescriptor` per plugin, `defineRendererPlugin`, `RENDERER_PLUGINS` | Every surface inside `<PluginErrorBoundary>` |
 | `apps/desktop/src/renderer/src/store/` | `@poetoolkit/desktop` | `useToolkitStore` (Zustand), `ToolkitState` | — |
@@ -94,10 +94,14 @@ PoEToolkit is a TypeScript npm-workspaces monorepo. Dependencies point one way:
   identity. `OverlayPanelId` and `ToolModuleId` derive from it, and `HotkeyAction` derives from
   `HotkeyConfigSchema`'s keys. Extend the source, then follow the compiler errors.
 - **Tests**: Vitest, colocated `*.test.ts`. Test plugins through `PluginRegistry`. Assert on error
-  codes. `plugins/builtins.test.ts` enforces wiring invariants — do not weaken it.
-- **IPC**: channel names `<area>:<verb>`; Main→renderer events `event:<name>`. Add the method to
-  `PoeToolkitDesktopApi` with a TSDoc line naming the channel, the handler via `handleIpc` (validate
-  every argument), and the bridge in `preload/index.ts`.
+  codes. `plugins/builtins.test.ts` enforces wiring invariants — do not weaken it. Main-process
+  tests mock `electron` with `main/testing/electron-mock.ts` and build a `MainContext` with
+  `createTestContext()` (`main/testing/fake-context.ts`); they are not part of the coverage gate.
+- **IPC**: channel names `<area>:<verb>`; Main→renderer events `event:<name>` (send with
+  `sendToRenderer(ctx, …)`). Add the method to `PoeToolkitDesktopApi` with a TSDoc line naming the
+  channel, the handler via `handleIpc` (from `createHandleIpc(ctx)`, validate every argument) in
+  the area's `main/ipc/<area>.ts` module (a new area gets a `register<Area>Handlers(ctx)` called
+  from `main/ipc/index.ts`), and the bridge in `preload/index.ts`.
 - **Docs**: guides are Markdown in `docs/guide/`; tutorial code lives in `docs/examples/` (type-checked
   and tested) and is included with `literalinclude`. Each new source file in an API entry point
   needs a `{tsapi}` block on a reference page (the build warns otherwise).
@@ -119,7 +123,8 @@ Full walkthrough: [docs/guide/plugin-development.md](docs/guide/plugin-developme
    `pointer-events-none` unless it follows the hover-capture contract); append to
    `RENDERER_PLUGINS`.
 6. Optional hotkey: add a defaulted key to `HotkeyConfigSchema`, set `hotkeyAction` +
-   `defaultHotkey` in the manifest (Main and Settings pick it up automatically).
+   `defaultHotkey` (and optionally `trayLabel`) in the manifest (Main, the tray menu, and Settings
+   pick it up automatically).
 7. Optional Main/OS work: see [docs/guide/extending-the-host.md](docs/guide/extending-the-host.md).
 
 ---

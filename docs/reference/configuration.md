@@ -91,7 +91,10 @@ Entries of `SavedRegexPreset.selectedStats`.
 
 ### `stashSearch`
 
-Public stash search and Stash Rail settings.
+Public stash search and Stash Rail settings. `showOverlayArrows`, `autoClearOnZoneLeave`, and
+`autoSyncOnStartup` are deprecated: the `regex-builder` plugin config (`showStashOverlayArrows`,
+`autoClearStashOnZoneLeave`, `autoSyncPublicStashOnStartup`) replaces them. The one-time settings
+migration copies their values there once, and nothing reads them afterwards.
 
 ```{tsapi-schema} StashSearchConfigSchema
 ```
@@ -105,7 +108,10 @@ Position of the in-game stash tab list as fractions of the game viewport.
 
 ### `vendorAutomation`
 
-Legacy vendor toggles, kept in sync with the `regex-builder` plugin config.
+Deprecated. The `regex-builder` plugin config (`autoShowTownPresetBar`,
+`autoOpenOnVendorDialogue`) replaces these vendor toggles. The one-time settings migration copies
+their values there once, records its ID in `appliedMigrations`, and nothing reads this object
+afterwards.
 
 ```{tsapi-schema} VendorAutomationConfigSchema
 ```

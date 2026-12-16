@@ -10,7 +10,7 @@ import {
 import type { RegexSearchPluginConfig } from '@poetoolkit/core';
 import { RegexBuilderPanel } from '../components/RegexBuilderPanel.js';
 import { TownVendorPresetBar } from '../components/TownVendorPresetBar.js';
-import { StashRailIndicators } from '../components/StashRailOverlay.js';
+import { StashRailCalibrator, StashRailIndicators } from '../components/StashRailOverlay.js';
 import { useToolkitStore } from '../store/useToolkitStore.js';
 import { defineRendererPlugin, type RendererPluginSettingsProps } from './types.js';
 
@@ -254,4 +254,5 @@ export const regexSearchRendererPlugin = defineRendererPlugin<RegexSearchPluginC
   SettingsTabComponent: RegexSearchSettingsTab,
   HudWidgetComponent: TownVendorPresetBar,
   OverlayBackdropWidgetComponent: StashRailIndicators,
+  CalibrationOverlayComponent: StashRailCalibrator,
 });

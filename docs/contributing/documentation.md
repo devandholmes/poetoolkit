@@ -12,7 +12,8 @@ TypeScript codebase. The same job is done in two steps:
 
 1. `scripts/docs/extract-api.mjs` runs [TypeDoc](https://typedoc.org/) (configured by
    `typedoc.json` and `tsconfig.docs.json`) over the public entry points of `@poetoolkit/core`,
-   `@poetoolkit/native-os`, and the desktop plugin surfaces. It writes a JSON model of every
+   `@poetoolkit/native-os`, the desktop plugin surfaces, and the Main-process host context
+   (`MainContext`). It writes a JSON model of every
    export (signatures, types, and TSDoc comments) to `docs/_build/api.json`, imports the built
    `@poetoolkit/core` to tabulate the Zod schemas and error codes, and **fails when a public
    export, method, or contract property has no TSDoc summary**.

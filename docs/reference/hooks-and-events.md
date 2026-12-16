@@ -29,6 +29,7 @@ Declared on {js:obj}`RendererPluginDescriptor` and mounted by the host shell, ea
 | `SettingsTabComponent` | Settings tab, only while enabled | {js:obj}`RendererPluginSettingsProps` |
 | `HudWidgetComponent` | Over the game in `hud-passthrough` mode, while enabled | none |
 | `OverlayBackdropWidgetComponent` | In HUD, interactive, and Companion modes, while enabled | none |
+| `CalibrationOverlayComponent` | While the store's `stashCalibrating` flag is set, while enabled; replaces the floating cards in interactive mode | none |
 
 ## Events from Main to the renderer
 
@@ -61,6 +62,12 @@ such as every `zone-entered` event.
 | `whisper` | `direction`, `player`, `message`, `timestamp` | A whisper was sent or received. |
 | `log-attached` | `path` | The watcher started tailing a file. |
 | `log-error` | `message` | The log could not be read. |
+
+A plugin can ask Main to open its panel when one of these events arrives by declaring
+`autoOpenTriggers` in its manifest ({js:obj}`PluginAutoOpenTrigger`). Main resolves the first
+matching trigger with {js:obj}`findAutoOpenTrigger`, only while the overlay is attached in
+`hud-passthrough` mode, and then sends `event:hotkeyTriggered` for that plugin's `hotkeyAction`.
+The built-in `regex-builder` plugin uses this to open in Vendor mode on `vendor-interaction`.
 
 ## Hotkey actions
 

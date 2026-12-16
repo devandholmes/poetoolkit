@@ -12,16 +12,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Tested tutorial plugin in `docs/examples/session-tracker/` (type-checked by the docs build, run by `npm test`).
 - Plugin system: `definePlugin()` / `defineRendererPlugin()` helpers, coded `PluginRegistryError` with `PLUGIN_ERROR_CODES` and `isPluginRegistryError()`, `lastErrorCode` on `PluginRuntimeSnapshot`, `resolveHotkeyBindings()` / `findPluginByHotkeyAction()`, `getBuiltinPluginManifest()`, and a `PLUGIN` log scope.
 - Wiring tests (`plugins/builtins.test.ts`) that fail when a built-in plugin is missing its panel layout, size limits, or a consistent hotkey.
+- `PluginManifest.trayLabel`: the tray menu now generates one entry per hotkey-owning plugin from its manifest (labels unchanged for the built-in plugins).
+- `RendererPluginDescriptor.CalibrationOverlayComponent`: the host mounts a plugin's calibration surface (the Stash Rail calibrator) without naming the plugin.
 
 ### Changed
 - `OverlayPanelId` and `ToolModuleId` derive from `BuiltinPluginId`; `PluginHotkeyAction`, `HotkeyAction`, and native-os `LogicalHotkeyAction` derive from `HotkeyConfigSchema`; `PanelLayoutsSchema` is built from `DEFAULT_PANEL_LAYOUTS`.
 - The Electron Main process derives hotkey registration, plugin ownership checks, and hotkey-to-panel routing from plugin manifests instead of hard-coded IDs; Settings → Hotkeys / Panel Layouts rows are derived from renderer descriptors (`hotkeyLabel`, `layoutLabel`).
 - Plugin lifecycle logs moved from the `APP` to the `PLUGIN` scope.
+- The ~1,950-line Electron Main file is split into focused modules (`bootstrap.ts`, `context.ts`, `ipc/*`, `services/*`, `hotkeys.ts`, `tray.ts`, `bridge-events.ts`, `window.ts`, `settings-migrations.ts`, `diagnostics.ts`) that receive an explicit `MainContext` instead of module-level globals. IPC channel names and payloads are unchanged.
+- Removed host special cases for `regex-builder` from the generic plugin IPC handlers, the renderer store, and `App.tsx`; its toggles are now read and written only through its plugin config, after a one-time migration (`appliedMigrations`) that copies the deprecated `vendorAutomation` / `stashSearch` values; vendor auto-open is declared with `PluginManifest.autoOpenTriggers` (`findAutoOpenTrigger`) and its dev-log event is now `plugin:auto-open` (was `vendor:auto-open`). Added `selectPluginConfig` and Vitest unit tests for the Main process.
 - Every public API in `@poetoolkit/core`, `@poetoolkit/native-os`, and the desktop plugin surfaces now carries TSDoc.
 - `ARCHITECTURE.md` and `docs/PLUGIN_API.md` moved into the docs site (`docs/guide/`); `AGENTS.md` rewritten as the agent map. The GitHub wiki is disabled in favor of the site.
 
 ### Deprecated
 - `BUILTIN_TOOL_MODULES` / `ToolModuleManifest` (unused by the host; read plugin manifests instead).
+- `AppSettings.vendorAutomation` (`VendorAutomationConfigSchema`) and the `stashSearch` fields `showOverlayArrows`, `autoClearOnZoneLeave`, and `autoSyncOnStartup`: the `regex-builder` plugin config replaces them, and they are read only by the one-time settings migration.
 
 ## [1.0.0] — 2026-12-15
 
