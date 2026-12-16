@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { PluginAutoOpenEventType } from '@poetoolkit/core';
 import type { GameLogEvent, OverlayStatus } from '@poetoolkit/native-os';
 import { subscribeBridgeEvents } from './bridge-events.js';
 import { createTestContext, type TestContext, type TestContextOptions } from './testing/fake-context.js';
@@ -23,6 +24,15 @@ afterEach(() => t?.cleanup());
 const channels = () => t.sent().map(([channel]) => channel);
 
 describe('subscribeBridgeEvents', () => {
+  it('only accepts auto-open event types that Client.txt events can have', () => {
+    // Core cannot import native-os, so its PluginAutoOpenEventType is declared by hand. This
+    // assignment stops type-checking if it names a type GameLogEvent does not have, which
+    // would otherwise make an auto-open trigger silently never fire.
+    const autoOpenTypes: PluginAutoOpenEventType[] = ['zone-entered', 'vendor-interaction', 'whisper'];
+    const gameLogTypes: GameLogEvent['type'][] = autoOpenTypes;
+    expect(gameLogTypes).toHaveLength(3);
+  });
+
   it('forwards overlay status and game-log events, tracking the current zone', async () => {
     await setup();
     t.emitOverlayStatus({ ...t.overlayStatus, mode: 'hidden' } as OverlayStatus);
