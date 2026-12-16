@@ -402,6 +402,8 @@ describe('pob:* IPC handlers + PobService', () => {
 
   it('runs scheduled update checks hourly and never auto-installs over a pin', async () => {
     vi.useFakeTimers();
+    // Worst-case jitter (just under 10 minutes per tick), so the timeline below is deterministic.
+    const random = vi.spyOn(Math, 'random').mockReturnValue(0.999);
     try {
       const pob = t.ctx.services.pob;
       const available = { ...pob.getRuntimeStatus(), updateStatus: 'update-available' as const };
@@ -418,8 +420,9 @@ describe('pob:* IPC handlers + PobService', () => {
       expect(check).toHaveBeenCalledTimes(2);
       expect(install).toHaveBeenCalledWith({ automatic: true });
 
-      // A fresh "last checked" marker skips the network until it expires.
-      t.ctx.localDb.setCachedApi('pob:runtime:lastCheck', 'pob', {}, 60 * 60 * 1000);
+      // A fresh "last checked" marker skips the network until it expires. It must outlive the
+      // next tick (at most 70 minutes away), as the real 6-hour marker does.
+      t.ctx.localDb.setCachedApi('pob:runtime:lastCheck', 'pob', {}, 3 * 60 * 60 * 1000);
       await vi.advanceTimersByTimeAsync(71 * 60 * 1000);
       expect(check).toHaveBeenCalledTimes(2);
 
@@ -428,6 +431,7 @@ describe('pob:* IPC handlers + PobService', () => {
       await vi.advanceTimersByTimeAsync(3 * 71 * 60 * 1000);
       expect(check).toHaveBeenCalledTimes(2);
     } finally {
+      random.mockRestore();
       vi.useRealTimers();
     }
   });
