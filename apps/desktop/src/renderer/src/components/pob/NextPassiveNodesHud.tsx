@@ -37,7 +37,7 @@ export function NextPassiveNodesHud() {
     pobLevelUpPulse,
     characterLevel,
     pobLoadTreeGraph,
-    pobUpdatePassives,
+    pobEditPassiveTree,
     clearPobLevelUpPulse,
     setPobTreeOverlayOpen,
     setActiveTab,
@@ -200,14 +200,8 @@ export function NextPassiveNodesHud() {
   const handleMarkAllocated = async (entry: PobNextPassiveNodeEntry) => {
     logUiAction('pobHud:markAllocated', { nodeId: entry.nodeId });
     await releasePassthroughBriefly();
-    const nextAlloc = Array.from(new Set([...allocatedNodes, entry.nodeId]));
-    const nextPlanned = plannedNodes.filter((id) => id !== entry.nodeId);
     clearPobLevelUpPulse();
-    await pobUpdatePassives({
-      buildId: pobActiveBuild.id,
-      allocatedNodes: nextAlloc,
-      plannedNodes: nextPlanned,
-    });
+    await pobEditPassiveTree(pobActiveBuild.id, { allocate: [entry.nodeId] });
     showToast(`Marked "${entry.name}" allocated`, 'success');
   };
 

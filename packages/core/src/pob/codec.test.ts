@@ -10,6 +10,8 @@ import {
   escapeXml,
   parsePobbInUrl,
   parsePobXml,
+  POB_SHARE_CODE_MAX_CHARS,
+  POB_XML_MAX_BYTES,
   serializePobXml,
   unescapeXml,
 } from './codec.js';
@@ -18,7 +20,13 @@ import type { PobCalculationSummary, PobTreeGraph, PobZlibCodec } from './types.
 
 const nodeZlib: PobZlibCodec = {
   deflate: (data) => new Uint8Array(zlib.deflateSync(Buffer.from(data))),
-  inflate: (data) => new Uint8Array(zlib.inflateSync(Buffer.from(data))),
+  inflate: (data, maxOutputBytes) =>
+    new Uint8Array(
+      zlib.inflateSync(
+        Buffer.from(data),
+        maxOutputBytes ? { maxOutputLength: maxOutputBytes } : undefined,
+      ),
+    ),
 };
 
 function makeSummary(overrides: Partial<PobCalculationSummary> = {}): PobCalculationSummary {
@@ -114,11 +122,31 @@ describe('PoB codec & XML serialization', () => {
     ).toThrow(/Path of Building XML/);
   });
 
+  it('rejects oversized share codes and decompression bombs before they exhaust memory', () => {
+    expect(() => decodePobShareCode('A'.repeat(POB_SHARE_CODE_MAX_CHARS + 4), nodeZlib)).toThrow(
+      /longer than/,
+    );
+    // ~17 MB of zeros deflates to a few KB: a classic bomb.
+    const bomb = encodeBase64Url(
+      new Uint8Array(zlib.deflateSync(Buffer.alloc(POB_XML_MAX_BYTES + 1024 * 1024))),
+    );
+    expect(bomb.length).toBeLessThan(100_000);
+    expect(() => decodePobShareCode(bomb, nodeZlib)).toThrow(/could not decompress within/);
+    // A codec that ignores the limit is still caught by the post-inflate size check.
+    const naiveZlib: PobZlibCodec = {
+      deflate: nodeZlib.deflate,
+      inflate: (data) => new Uint8Array(zlib.inflateSync(Buffer.from(data))),
+    };
+    expect(() => decodePobShareCode(bomb, naiveZlib)).toThrow(/exceeds/);
+  });
+
   it('escapes and unescapes XML entities including numeric character references', () => {
     const input = `<Skill name="A & B" note='it\'s > 0'/>`;
     const escaped = escapeXml(input);
     expect(unescapeXml(escaped)).toBe(input);
     expect(unescapeXml('&#65;&#x42;')).toBe('AB');
+    // Out-of-range and surrogate code points become U+FFFD instead of throwing RangeError.
+    expect(unescapeXml('&#99999999;&#xD800;&#x1F600;')).toBe('��😀');
   });
 
   it('round-trips full <PathOfBuilding2> XML preserving items, skills, passives, config, and passthrough blocks', () => {

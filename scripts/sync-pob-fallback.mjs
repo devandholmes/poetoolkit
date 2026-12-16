@@ -9,6 +9,7 @@
  * `tree.json` files are stripped so the bundled archive stays compact (~7 MB).
  *
  * Usage:
+ *   npm run build --workspace=@poetoolkit/core
  *   node scripts/sync-pob-fallback.mjs [--tag v0.26.0] [--out resources/pob-fallback.zip]
  */
 import crypto from 'node:crypto';
@@ -175,32 +176,21 @@ export function buildZipArchive(entries) {
   return Buffer.concat([...localParts, ...centralParts, eocd]);
 }
 
-const ALLOWED_EXTENSIONS = new Set(['.lua', '.json', '.xml', '.md', '.txt']);
-
 /**
- * Keeps only upstream Lua calculation scripts, `TreeData/<ver>/tree.lua`, runtime Lua libs,
- * manifest, and license; drops binaries, DDS/PNG art textures, and duplicate `tree.json` files.
+ * Loads the runtime file allowlist shared with the desktop extractor
+ * (`isAllowedPobRuntimePath` in `packages/core/src/pob/runtime-files.ts`), so the bundled
+ * snapshot and auto-updated runtimes always contain the same files.
  */
-export function shouldIncludeUpstreamPath(relPath) {
-  const normalized = relPath.replace(/\\/g, '/').replace(/^\/+/, '');
-  if (!normalized || normalized.includes('..') || normalized.startsWith('/')) return false;
-
-  const lower = normalized.toLowerCase();
-  const ext = path.extname(lower);
-  if (!ALLOWED_EXTENSIONS.has(ext)) return false;
-
-  if (lower === 'manifest.xml' || lower === 'license.md' || lower === 'license') return true;
-  if (/^src\/[^/]+\.lua$/.test(lower)) return true;
-  if (lower.startsWith('src/modules/')) return true;
-  if (lower.startsWith('src/classes/')) return true;
-  if (lower.startsWith('src/data/')) return true;
-  if (lower.startsWith('src/treedata/')) {
-    // PassiveTree.lua reads tree.lua directly; skip duplicate tree.json to save ~9 MB
-    return ext === '.lua';
+async function loadRuntimeFileFilter() {
+  try {
+    const mod = await import('../packages/core/dist/pob/runtime-files.js');
+    return mod.isAllowedPobRuntimePath;
+  } catch {
+    throw new Error(
+      'Build @poetoolkit/core first (npm run build --workspace=@poetoolkit/core): ' +
+        'this script uses its shared runtime file allowlist.',
+    );
   }
-  if (lower.startsWith('runtime/lua/')) return true;
-
-  return false;
 }
 
 function parseLatestTreeVersionFromGameVersions(gameVersionsText) {
@@ -211,6 +201,7 @@ function parseLatestTreeVersionFromGameVersions(gameVersionsText) {
 }
 
 async function main() {
+  const isAllowedPobRuntimePath = await loadRuntimeFileFilter();
   const args = process.argv.slice(2);
   const tagIdx = args.indexOf('--tag');
   const outIdx = args.indexOf('--out');
@@ -259,7 +250,7 @@ async function main() {
   for (const entry of iterateZipEntries(upstreamZip)) {
     const slash = entry.name.indexOf('/');
     const relPath = slash >= 0 ? entry.name.slice(slash + 1) : entry.name;
-    if (!shouldIncludeUpstreamPath(relPath)) continue;
+    if (!isAllowedPobRuntimePath(relPath)) continue;
 
     const content = entry.readContent();
     totalRawBytes += content.length;

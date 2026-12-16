@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
+  parsePobXml,
   PobBuildDocumentSchema,
   type IndexedStashItem,
   type PobBuildDocument,
@@ -22,7 +23,7 @@ import {
 } from '@poetoolkit/core';
 
 /** Schema version stored in the `meta` table; bump it when changing tables. */
-export const SQLITE_SCHEMA_VERSION = 2;
+export const SQLITE_SCHEMA_VERSION = 3;
 
 /** Full saved PoB build record returned by {@link LocalSqliteStore.getPobBuild}. */
 export interface StoredPobBuildRecord {
@@ -110,6 +111,8 @@ interface PobRuntimeVersionRow {
   is_active: number;
   is_bundled: number;
   installed_at_ms: number;
+  commit_sha: string | null;
+  manifest_verified_files: number | null;
 }
 
 /**
@@ -241,13 +244,26 @@ export class LocalSqliteStore {
         smoke_passed INTEGER NOT NULL DEFAULT 0,
         is_active INTEGER NOT NULL DEFAULT 0,
         is_bundled INTEGER NOT NULL DEFAULT 0,
-        installed_at_ms INTEGER NOT NULL
+        installed_at_ms INTEGER NOT NULL,
+        commit_sha TEXT,
+        manifest_verified_files INTEGER
       );
     `);
+
+    // v2 → v3: tables created by schema v2 lack the upstream provenance columns.
+    this.addColumnIfMissing('pob_runtime_versions', 'commit_sha', 'TEXT');
+    this.addColumnIfMissing('pob_runtime_versions', 'manifest_verified_files', 'INTEGER');
 
     this.db
       .prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)')
       .run('schema_version', String(SQLITE_SCHEMA_VERSION));
+  }
+
+  private addColumnIfMissing(table: string, column: string, type: string): void {
+    const columns = this.db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+    if (!columns.some((c) => c.name === column)) {
+      this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+    }
   }
 
   // ======================== KEY-VALUE PERSISTENCE ========================
@@ -736,8 +752,8 @@ export class LocalSqliteStore {
       this.db
         .prepare(
           `INSERT OR REPLACE INTO pob_runtime_versions
-            (version, tag_name, archive_sha256, manifest_sha256, tree_version, install_path, smoke_passed, is_active, is_bundled, installed_at_ms)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            (version, tag_name, archive_sha256, manifest_sha256, tree_version, install_path, smoke_passed, is_active, is_bundled, installed_at_ms, commit_sha, manifest_verified_files)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           record.version,
@@ -750,6 +766,8 @@ export class LocalSqliteStore {
           record.isActive ? 1 : 0,
           record.isBundled ? 1 : 0,
           record.installedAtMs,
+          record.commitSha ?? null,
+          record.manifestVerifiedFiles ?? null,
         );
       this.db.exec('COMMIT');
     } catch (err) {
@@ -811,18 +829,35 @@ export class LocalSqliteStore {
   }
 
   private hydratePobBuildRow(row: PobBuildRow): StoredPobBuildRecord | null {
+    let doc: PobBuildDocument | null = null;
     try {
       const parsed = PobBuildDocumentSchema.safeParse(JSON.parse(row.doc_json));
-      if (!parsed.success) return null;
-      return {
-        doc: parsed.data,
-        xmlText: row.xml_text,
-        isActive: row.is_active === 1,
-        summary: this.parseOptionalJson<PobCalculationSummary>(row.summary_json),
-      };
+      if (parsed.success) doc = parsed.data;
     } catch {
-      return null;
+      doc = null;
     }
+    if (!doc) {
+      // `doc_json` is a cache of `xml_text` (the canonical copy): rebuild it when it no longer
+      // matches the current schema instead of making the build disappear.
+      try {
+        doc = parsePobXml(row.xml_text, {
+          id: row.id,
+          name: row.name,
+          sourceUrl: row.source_url ?? undefined,
+          nowMs: row.updated_at_ms,
+        });
+        doc.createdAtMs = row.created_at_ms;
+        doc.updatedAtMs = row.updated_at_ms;
+      } catch {
+        return null;
+      }
+    }
+    return {
+      doc,
+      xmlText: row.xml_text,
+      isActive: row.is_active === 1,
+      summary: this.parseOptionalJson<PobCalculationSummary>(row.summary_json),
+    };
   }
 
   private hydratePobRuntimeRow(row: PobRuntimeVersionRow): PobRuntimeVersionRecord {
@@ -837,6 +872,10 @@ export class LocalSqliteStore {
       isActive: row.is_active === 1,
       isBundled: row.is_bundled === 1,
       installedAtMs: row.installed_at_ms,
+      ...(row.commit_sha ? { commitSha: row.commit_sha } : {}),
+      ...(typeof row.manifest_verified_files === 'number'
+        ? { manifestVerifiedFiles: row.manifest_verified_files }
+        : {}),
     };
   }
 

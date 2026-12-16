@@ -130,7 +130,7 @@ describe('handleHotkeyAction', () => {
     expect(triggered()[0]).toMatchObject({
       action: 'pobTreeOverlay',
       activeModule: 'pob',
-      openPobTreeOverlay: true,
+      openFullViewportOverlay: true,
     });
     expect(t.overlayStatus.mode).toBe('interactive');
   });

@@ -69,6 +69,7 @@ export const POB_PLUGIN = definePlugin<PobPluginConfig>({
         defaultHotkey: 'Ctrl+Shift+T',
         label: 'Toggle Passive Tree Overlay',
         trayLabel: 'PoB Passive Tree Overlay',
+        opensFullViewportOverlay: true,
       },
     ],
     permissions: ['clipboard', 'game-log', 'overlay-hud', 'pob-runtime'],

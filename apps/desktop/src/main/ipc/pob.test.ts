@@ -99,6 +99,7 @@ const SAMPLE_GRAPH: PobTreeGraph = {
 describe('pob:* IPC handlers + PobService', () => {
   let t: TestContext;
   let fakeEngine: IPobLuaEngine;
+  let onActiveBuildChanged: ReturnType<typeof vi.fn>;
 
   beforeEach(async () => {
     resetElectronMock();
@@ -190,6 +191,7 @@ describe('pob:* IPC handlers + PobService', () => {
       }),
     };
 
+    onActiveBuildChanged = vi.fn();
     const pobService = new PobService(
       t.tmpDir,
       t.ctx.localDb,
@@ -199,7 +201,7 @@ describe('pob:* IPC handlers + PobService', () => {
       {
         onRuntimeStatus: vi.fn(),
         onItemDelta: vi.fn(),
-        onActiveBuildChanged: vi.fn(),
+        onActiveBuildChanged,
         engine: fakeEngine,
         bundledFallbackOverride: null,
       },
@@ -287,6 +289,86 @@ describe('pob:* IPC handlers + PobService', () => {
     expect(g2.nodes).toHaveLength(2);
     // Second call served from SQLite api_cache!
     expect(fakeEngine.getTreeGraph).toHaveBeenCalledTimes(1);
+  });
+
+  it('composes rapid incremental tree edits and recalculates in the background', async () => {
+    const created = await invokeIpc<PobBuildMutationResult>('pob:createBuild', { name: 'Edits' });
+    const buildId = created.doc.id;
+
+    // Hold the background calculation so both edits land while it is "running".
+    let releaseFirst!: (s: PobCalculationSummary) => void;
+    vi.mocked(fakeEngine.calculateBuild)
+      .mockImplementationOnce(() => new Promise((resolve) => (releaseFirst = resolve)))
+      .mockImplementationOnce(async () => ({ ...SAMPLE_SUMMARY, combinedDps: 99_999 }));
+
+    const [first, second] = await Promise.all([
+      invokeIpc<PobBuildMutationResult>('pob:updatePassives', { buildId, edit: { allocate: [100, 101] } }),
+      invokeIpc<PobBuildMutationResult>('pob:updatePassives', { buildId, edit: { allocate: [102], plan: [103] } }),
+    ]);
+    // Neither click is lost, and each call returned without waiting for the calculation.
+    expect(first.summaryPending).toBe(true);
+    expect(second.summaryPending).toBe(true);
+    expect(second.doc.treeSpecs[0].nodes).toEqual([100, 101, 102]);
+    expect(second.doc.treeSpecs[0].plannedNodes).toEqual([103]);
+    expect(t.ctx.services.pob.getBuild(buildId)?.doc.treeSpecs[0].nodes).toEqual([100, 101, 102]);
+
+    // The first (now stale) result must not be stored; a second calculation runs on the latest XML.
+    releaseFirst({ ...SAMPLE_SUMMARY, combinedDps: 1 });
+    await vi.waitFor(() => {
+      expect(t.ctx.services.pob.getBuild(buildId)?.summary?.combinedDps).toBe(99_999);
+    });
+    expect(fakeEngine.calculateBuild).toHaveBeenCalledTimes(3); // create + 2 background runs
+    expect(onActiveBuildChanged).toHaveBeenLastCalledWith(
+      expect.objectContaining({ summary: expect.objectContaining({ combinedDps: 99_999 }) }),
+    );
+
+    const refunded = await invokeIpc<PobBuildMutationResult>('pob:updatePassives', {
+      buildId,
+      edit: { refund: [101] },
+    });
+    expect(refunded.doc.treeSpecs[0].nodes).toEqual([100, 102]);
+  });
+
+  it('validates tree and delta payloads and coalesces hover node deltas', async () => {
+    const created = await invokeIpc<PobBuildMutationResult>('pob:createBuild', { name: 'Validate' });
+    await expect(
+      invokeIpc('pob:updatePassives', { buildId: created.doc.id, allocatedNodes: 'nope' }),
+    ).rejects.toThrow(/must be an array/);
+    await expect(
+      invokeIpc('pob:updatePassives', { buildId: created.doc.id, level: 500 }),
+    ).rejects.toThrow(/level/);
+    await expect(
+      invokeIpc('pob:evaluateNodeDelta', { nodeId: 101, nodeName: 'x', action: 'explode', pathNodeIds: [101] }),
+    ).rejects.toThrow(/Invalid passive node delta/);
+
+    await invokeIpc('pob:evaluateNodeDelta', {
+      nodeId: 101,
+      nodeName: 'Swiftness',
+      action: 'allocate',
+      pathNodeIds: [101, -5, 'x', 101],
+    });
+    expect(fakeEngine.evaluateNodeDelta).toHaveBeenLastCalledWith(
+      expect.objectContaining({ pathNodeIds: [101] }),
+      { supersedeKey: 'node-delta' },
+    );
+  });
+
+  it('rejects oversized imports and decompression bombs', async () => {
+    const zlib = await import('node:zlib');
+    const { encodeBase64Url, POB_XML_MAX_BYTES } = await import('@poetoolkit/core');
+    const bomb = encodeBase64Url(new Uint8Array(zlib.deflateSync(Buffer.alloc(POB_XML_MAX_BYTES + 4096))));
+    await expect(invokeIpc('pob:importBuild', { mode: 'code', input: bomb })).rejects.toThrow(
+      /could not decompress within/,
+    );
+    await expect(
+      invokeIpc('pob:importBuild', { mode: 'xml', input: `<PathOfBuilding2>${'x'.repeat(POB_XML_MAX_BYTES)}` }),
+    ).rejects.toThrow(/too large/);
+  });
+
+  it('refuses to start the worker after the service is disposed', async () => {
+    t.ctx.services.pob.dispose();
+    await expect(t.ctx.services.pob.ensureEngineReady()).rejects.toThrow(/shut down/);
+    expect(fakeEngine.ensureStarted).not.toHaveBeenCalled();
   });
 
   it('refuses calculations and disposes worker when the pob plugin is disabled', async () => {

@@ -79,6 +79,11 @@ export interface PluginSecondaryHotkey {
   label: string;
   /** Optional label shown in the system-tray menu (omitted from tray when absent). */
   trayLabel?: string;
+  /**
+   * When `true`, the hotkey toggles the plugin's full-viewport overlay surface (the renderer
+   * descriptor's `FullViewportOverlayComponent`) instead of opening its panel.
+   */
+  opensFullViewportOverlay?: boolean;
 }
 
 /**

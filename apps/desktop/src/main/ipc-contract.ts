@@ -23,6 +23,7 @@ import type {
   PobCalculationSummary,
   PobItemDeltaResult,
   PobNodeDeltaResult,
+  PobPassiveTreeEdit,
   PobRuntimeStatus,
   PobSavedBuildMeta,
   PobTreeGraph,
@@ -84,6 +85,11 @@ export interface PobBuildMutationResult {
   builds: PobSavedBuildMeta[];
   /** Optional non-fatal notices (e.g. calculation deferred while runtime boots). */
   warnings?: string[];
+  /**
+   * `true` when the build was saved but its recalculation runs in the background: `summary` is the
+   * previous (possibly stale) summary, and the fresh one arrives via `event:pobActiveBuildChanged`.
+   */
+  summaryPending?: boolean;
 }
 
 /** Result of exporting a PoB 2 build to share code, XML, or `pobb.in` (`pob:exportBuild`). */
@@ -170,7 +176,12 @@ export interface PobUpdatePassivesRequest {
   buildId?: string;
   /** 0-based tree spec index (defaults to `doc.activeSpecIndex`). */
   specIndex?: number;
-  /** Allocated passive node IDs. */
+  /**
+   * Incremental edit applied to the latest saved spec in Main. Prefer this over the whole-array
+   * fields below for interactive tree clicks: edits compose, so rapid clicks are never lost.
+   */
+  edit?: PobPassiveTreeEdit;
+  /** Allocated passive node IDs (replaces the whole list). */
   allocatedNodes?: number[];
   /** Ordered planned passive node IDs for leveling guidance. */
   plannedNodes?: number[];
@@ -306,8 +317,11 @@ export interface HotkeyTriggeredEvent {
   anchorPoint?: AnchorPoint;
   /** Message to show as a toast instead of opening a module (for example "plugin disabled"). */
   toastMessage?: string;
-  /** When `true`, toggles the full-viewport translucent PoB Passive Tree Overlay. */
-  openPobTreeOverlay?: boolean;
+  /**
+   * When `true`, toggles the full-viewport overlay of the plugin named by `activeModule` (declared
+   * via `secondaryHotkeys[].opensFullViewportOverlay` in its manifest).
+   */
+  openFullViewportOverlay?: boolean;
 }
 
 /** Payload of `event:leagueSync` after league detection or a league list refresh. */

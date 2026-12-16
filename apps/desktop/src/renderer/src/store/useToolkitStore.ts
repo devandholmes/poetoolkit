@@ -6,8 +6,10 @@
  */
 import { create } from 'zustand';
 import {
+  applyPobPassiveTreeEdit,
   DEFAULT_APP_SETTINGS,
   POE2_SAMPLE_ITEMS,
+  POB_PLUGIN,
   POETOOLKIT_VERSION,
   REGEX_SEARCH_PLUGIN,
   selectPluginConfig,
@@ -20,6 +22,7 @@ import {
   type PobBuildDocument,
   type PobCalculationSummary,
   type PobItemDeltaResult,
+  type PobPassiveTreeEdit,
   type PobRuntimeStatus,
   type PobSavedBuildMeta,
   type PobTreeGraph,
@@ -217,8 +220,11 @@ export interface ToolkitState {
   pobTreeGraph: PobTreeGraph | null;
   /** `true` while the passive tree graph is loading from Main/Lua worker. */
   pobTreeLoading: boolean;
-  /** `true` while the full-viewport translucent PoB Passive Tree Overlay is open. */
-  pobTreeOverlayOpen: boolean;
+  /**
+   * ID of the plugin whose `FullViewportOverlayComponent` is open (e.g. the PoB passive tree
+   * overlay), or `null` when none is open.
+   */
+  fullViewportOverlayPluginId: string | null;
   /** Latest clipboard item upgrade delta evaluation for the HUD card. */
   pobItemDelta: PobItemDeltaResult | null;
   /** Recent `Client.txt` level-up pulse surfaced on the Next Passive Nodes HUD. */
@@ -286,7 +292,9 @@ export interface ToolkitState {
   installUpdateAndRestart: () => Promise<void>;
   refreshDbStats: () => Promise<void>;
   clearApiCache: () => Promise<void>;
-  /** Opens or closes the full-viewport translucent PoB Passive Tree Overlay. */
+  /** Opens a plugin's full-viewport overlay surface, or closes the open one with `null`. */
+  setFullViewportOverlay: (pluginId: string | null) => void;
+  /** PoB slice: opens or closes the PoB passive tree overlay (loading the tree graph on open). */
   setPobTreeOverlayOpen: (open: boolean) => void;
   /** Dismisses the currently displayed PoB clipboard Item Upgrade Delta Card. */
   dismissPobItemDelta: () => void;
@@ -323,6 +331,11 @@ export interface ToolkitState {
   pobEquipClipboardItem: (slot?: string) => Promise<void>;
   /** Updates passive tree allocations, planned progression queue, or character metadata. */
   pobUpdatePassives: (params: PobUpdatePassivesRequest) => Promise<void>;
+  /**
+   * Applies an incremental passive tree edit: optimistically to the local active build, then in
+   * Main against the latest saved build (rapid edits compose; none are lost).
+   */
+  pobEditPassiveTree: (buildId: string, edit: PobPassiveTreeEdit) => Promise<void>;
   /** Checks GitHub Releases for a newer upstream `PathOfBuilding-PoE2` runtime. */
   pobCheckRuntimeUpdate: () => Promise<void>;
   /** Downloads, smoke-tests, and activates the latest upstream `PathOfBuilding-PoE2` runtime. */
@@ -333,6 +346,10 @@ export interface ToolkitState {
   showToast: (message: string, tone?: 'info' | 'success' | 'warn') => void;
 }
 
+/** Monotonic counter of `pob:updatePassives` requests; only the newest response is applied. */
+let pobTreeEditSeq = 0;
+/** Number of `pob:updatePassives` requests awaiting a response. */
+let pobTreeEditsInFlight = 0;
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
 let regexDraftSaveTimer: ReturnType<typeof setTimeout> | null = null;
 let wikiDraftSaveTimer: ReturnType<typeof setTimeout> | null = null;
@@ -433,7 +450,7 @@ export const useToolkitStore = create<ToolkitState>((set, get) => ({
   pobActiveSummary: null,
   pobTreeGraph: null,
   pobTreeLoading: false,
-  pobTreeOverlayOpen: false,
+  fullViewportOverlayPluginId: null,
   pobItemDelta: null,
   pobLevelUpPulse: null,
   pobBusy: false,
@@ -523,17 +540,19 @@ export const useToolkitStore = create<ToolkitState>((set, get) => ({
 
     api.onPluginsChanged((plugins) => {
       set((state) => {
-        const pobDisabled = plugins.some((p) => p.manifest.id === 'pob' && !p.enabled);
-        const currentIsDisabledPlugin =
-          state.activeTab !== 'settings' &&
-          plugins.some((p) => p.manifest.id === state.activeTab && !p.enabled);
+        const isDisabled = (id: string | null) =>
+          id !== null && plugins.some((p) => p.manifest.id === id && !p.enabled);
+        const currentIsDisabledPlugin = state.activeTab !== 'settings' && isDisabled(state.activeTab);
         const fallbackTab: ToolModuleId = currentIsDisabledPlugin
           ? ((plugins.find((p) => p.enabled)?.manifest.id as ToolModuleId | undefined) ?? 'settings')
           : state.activeTab;
         return {
           plugins,
           activeTab: fallbackTab,
-          ...(pobDisabled ? { pobTreeOverlayOpen: false, pobItemDelta: null } : {}),
+          // A disabled plugin's full-viewport overlay closes with it.
+          ...(isDisabled(state.fullViewportOverlayPluginId) ? { fullViewportOverlayPluginId: null } : {}),
+          // PoB slice: drop a pending upgrade card so it does not reappear on re-enable.
+          ...(isDisabled(POB_PLUGIN.manifest.id) ? { pobItemDelta: null } : {}),
         };
       });
     });
@@ -542,10 +561,10 @@ export const useToolkitStore = create<ToolkitState>((set, get) => ({
       set((state) => ({
         overlayStatus,
         stashCalibrating: overlayStatus.mode === 'interactive' ? state.stashCalibrating : false,
-        pobTreeOverlayOpen:
+        fullViewportOverlayPluginId:
           overlayStatus.gameAttached && overlayStatus.mode !== 'interactive'
-            ? false
-            : state.pobTreeOverlayOpen,
+            ? null
+            : state.fullViewportOverlayPluginId,
       }));
     });
 
@@ -575,7 +594,15 @@ export const useToolkitStore = create<ToolkitState>((set, get) => ({
     });
 
     api.onPobRuntimeStatus((pobRuntimeStatus) => {
-      set({ pobRuntimeStatus });
+      set((state) => ({
+        pobRuntimeStatus,
+        // A background install or rollback changes the tree data: reload the graph on next use.
+        pobTreeGraph:
+          state.pobTreeGraph && pobRuntimeStatus.activeVersion &&
+          state.pobTreeGraph.runtimeVersion !== pobRuntimeStatus.activeVersion
+            ? null
+            : state.pobTreeGraph,
+      }));
     });
 
     api.onPobItemDelta((pobItemDelta) => {
@@ -583,10 +610,16 @@ export const useToolkitStore = create<ToolkitState>((set, get) => ({
     });
 
     api.onPobActiveBuildChanged((payload) => {
-      set({
-        pobActiveBuild: payload.build,
-        pobActiveSummary: payload.summary,
-        pobBuilds: payload.builds,
+      set((state) => {
+        // While tree edits are in flight the local (optimistic) doc is newer than this broadcast;
+        // keep it and take only the summary and build list.
+        const keepLocalDoc =
+          pobTreeEditsInFlight > 0 && state.pobActiveBuild?.id === payload.build?.id;
+        return {
+          pobActiveBuild: keepLocalDoc ? state.pobActiveBuild : payload.build,
+          pobActiveSummary: payload.summary,
+          pobBuilds: payload.builds,
+        };
       });
       void get().refreshDbStats();
     });
@@ -621,23 +654,20 @@ export const useToolkitStore = create<ToolkitState>((set, get) => ({
         get().showToast(ev.toastMessage, 'warn');
         return;
       }
-      if (ev.openPobTreeOverlay) {
+      if (ev.openFullViewportOverlay && ev.activeModule) {
         const state = get();
-        if (state.pobTreeOverlayOpen) {
-          set({ pobTreeOverlayOpen: false });
+        if (state.fullViewportOverlayPluginId === ev.activeModule) {
+          set({ fullViewportOverlayPluginId: null });
           if (state.overlayStatus.gameAttached) {
             void state.dismissOverlayToGame();
           }
           return;
         }
         set({
-          activeTab: 'pob',
-          pobTreeOverlayOpen: true,
+          activeTab: ev.activeModule,
+          fullViewportOverlayPluginId: ev.activeModule,
           anchorPoint: ev.anchorPoint ?? null,
         });
-        if (!state.pobTreeGraph) {
-          void state.pobLoadTreeGraph();
-        }
         return;
       }
       if (ev.activeModule) {
@@ -656,7 +686,7 @@ export const useToolkitStore = create<ToolkitState>((set, get) => ({
           }
           return {
             activeTab: ev.activeModule!,
-            pobTreeOverlayOpen: false,
+            fullViewportOverlayPluginId: null,
             anchorPoint: ev.anchorPoint ?? null,
             ...(ev.capturedItem?.item ? { parsedItemResult: ev.capturedItem } : {}),
             regexDraft: nextDraft,
@@ -793,7 +823,7 @@ export const useToolkitStore = create<ToolkitState>((set, get) => ({
 
   dismissOverlayToGame: async () => {
     logUiAction('overlay:dismissToGame', { activeTab: get().activeTab });
-    set({ stashCalibrating: false, pobTreeOverlayOpen: false });
+    set({ stashCalibrating: false, fullViewportOverlayPluginId: null });
     await window.poetoolkit.focusGame();
   },
 
@@ -958,8 +988,12 @@ export const useToolkitStore = create<ToolkitState>((set, get) => ({
     set({ parsedItemResult: res, activeTab: 'price-check' });
   },
 
+  setFullViewportOverlay: (pluginId) => {
+    set({ fullViewportOverlayPluginId: pluginId });
+  },
+
   setPobTreeOverlayOpen: (open) => {
-    set({ pobTreeOverlayOpen: open });
+    get().setFullViewportOverlay(open ? POB_PLUGIN.manifest.id : null);
     if (open && !get().pobTreeGraph) {
       void get().pobLoadTreeGraph();
     }
@@ -1208,19 +1242,44 @@ export const useToolkitStore = create<ToolkitState>((set, get) => ({
   },
 
   pobUpdatePassives: async (params) => {
-    set({ pobBusy: true });
+    const seq = ++pobTreeEditSeq;
+    pobTreeEditsInFlight++;
     try {
       const res = await window.poetoolkit.pobUpdatePassives(params);
-      set({
-        pobActiveBuild: res.doc,
-        pobActiveSummary: res.summary,
-        pobBuilds: res.builds,
-      });
+      // Only the newest response is authoritative; older ones would undo optimistic edits.
+      if (seq === pobTreeEditSeq) {
+        set((state) => ({
+          pobActiveBuild:
+            !state.pobActiveBuild || state.pobActiveBuild.id === res.doc.id ? res.doc : state.pobActiveBuild,
+          // A pending summary is the previous one; the fresh one arrives via onPobActiveBuildChanged.
+          pobActiveSummary: res.summaryPending ? state.pobActiveSummary : res.summary,
+          pobBuilds: res.builds,
+        }));
+      }
     } catch (err) {
       get().showToast(err instanceof Error ? err.message : 'Failed to update passives.', 'warn');
+      // Resync with Main so a failed optimistic edit does not linger.
+      const active = await window.poetoolkit.pobGetActiveBuild().catch(() => null);
+      if (seq === pobTreeEditSeq && active) {
+        set({ pobActiveBuild: active.doc, pobActiveSummary: active.summary });
+      }
     } finally {
-      set({ pobBusy: false });
+      pobTreeEditsInFlight--;
     }
+  },
+
+  pobEditPassiveTree: (buildId, edit) => {
+    const current = get().pobActiveBuild;
+    if (current && current.id === buildId) {
+      // Optimistic: apply the same pure edit Main applies, so the tree updates instantly.
+      const specIdx = Math.max(0, Math.min(current.activeSpecIndex, current.treeSpecs.length - 1));
+      const spec = current.treeSpecs[specIdx];
+      if (spec) {
+        const nextSpecs = current.treeSpecs.map((s, i) => (i === specIdx ? applyPobPassiveTreeEdit(s, edit) : s));
+        set({ pobActiveBuild: { ...current, treeSpecs: nextSpecs } });
+      }
+    }
+    return get().pobUpdatePassives({ buildId, edit });
   },
 
   pobCheckRuntimeUpdate: async () => {

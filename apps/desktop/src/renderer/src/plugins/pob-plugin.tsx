@@ -17,6 +17,7 @@ import { PobPanel } from '../components/pob/PobPanel.js';
 import { PassiveTreeOverlay } from '../components/pob/PassiveTreeOverlay.js';
 import { NextPassiveNodesHud } from '../components/pob/NextPassiveNodesHud.js';
 import { ItemUpgradeDeltaCard } from '../components/pob/ItemUpgradeDeltaCard.js';
+import { PobItemInsight } from '../components/pob/PobItemInsight.js';
 import { defineRendererPlugin, type RendererPluginSettingsProps } from './types.js';
 import { cn } from '../lib/utils.js';
 
@@ -126,8 +127,11 @@ function PobSettingsTab({
             )}
             Check Updates
           </button>
-          {(pobRuntimeStatus.updateStatus === 'update-available' ||
-            pobRuntimeStatus.latestVersion) && (
+          {/* Only offer Install for a newer release (or while one installs): re-installing the
+              active version would replace the directory the live worker runs from. */}
+          {pobRuntimeStatus.latestVersion &&
+            (pobRuntimeStatus.updateStatus === 'update-available' || isBusy) &&
+            pobRuntimeStatus.updateStatus !== 'checking' && (
             <button
               type="button"
               disabled={isBusy}
@@ -157,6 +161,14 @@ function PobSettingsTab({
             )}
           >
             {pobRuntimeStatus.error ?? pobRuntimeStatus.detail}
+          </div>
+        )}
+        {pobRuntimeStatus.checkedAtMs && (
+          <div className="text-[10px] text-zinc-500">
+            Last checked {new Date(pobRuntimeStatus.checkedAtMs).toLocaleString()}
+            {pobRuntimeStatus.nextCheckAfterMs && pobRuntimeStatus.nextCheckAfterMs > Date.now()
+              ? ` · next check after ${new Date(pobRuntimeStatus.nextCheckAfterMs).toLocaleTimeString()}`
+              : ''}
           </div>
         )}
 
@@ -382,4 +394,5 @@ export const pobRendererPlugin = defineRendererPlugin<PobPluginConfig>({
   SettingsTabComponent: PobSettingsTab,
   HudWidgetComponent: PobHudWidgets,
   FullViewportOverlayComponent: PassiveTreeOverlay,
+  ItemInsightComponent: PobItemInsight,
 });

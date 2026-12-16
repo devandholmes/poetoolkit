@@ -98,10 +98,23 @@ export interface RendererPluginDescriptor<TConfig = Record<string, unknown>> {
   CalibrationOverlayComponent?: ComponentType;
   /**
    * Optional full-viewport interactive overlay surface (example: the translucent PoB Passive Tree
-   * Overlay), mounted while the store's `pobTreeOverlayOpen` flag ({@link ToolkitState}) is `true`
-   * and the plugin is enabled.
+   * Overlay), mounted while the store's `fullViewportOverlayPluginId` ({@link ToolkitState}) equals
+   * this plugin's `id` and the plugin is enabled. Open it from a manifest secondary hotkey with
+   * `opensFullViewportOverlay: true`, or with `setFullViewportOverlay(id)`.
    */
   FullViewportOverlayComponent?: ComponentType;
+  /**
+   * Optional insight about an item another plugin is showing (example: the PoB upgrade delta strip
+   * inside the Price Check panel). Hosts of item views render every enabled plugin's insight, each
+   * inside that plugin's own `PluginErrorBoundary`, so the two plugins never import each other.
+   */
+  ItemInsightComponent?: ComponentType<RendererItemInsightProps>;
+}
+
+/** Props passed to {@link RendererPluginDescriptor.ItemInsightComponent}. */
+export interface RendererItemInsightProps {
+  /** Raw in-game clipboard text of the item being viewed. */
+  rawItemText: string;
 }
 
 /**

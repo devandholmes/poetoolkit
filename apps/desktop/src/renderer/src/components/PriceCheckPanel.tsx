@@ -16,10 +16,7 @@ import {
 } from 'lucide-react';
 import {
   DEFAULT_PRICE_CHECK_PLUGIN_CONFIG,
-  POB_PLUGIN,
   POE2_SAMPLE_ITEMS,
-  selectPluginConfig,
-  type PobItemDeltaResult,
   type PriceCheckPluginConfig,
   type SelectedModFilter,
   type SellPriceEstimate,
@@ -28,7 +25,7 @@ import {
 import type { TradeSearchWithEstimateResult } from '../../../main/ipc-contract.js';
 import { useToolkitStore } from '../store/useToolkitStore.js';
 import { cn, formatRelativeTime, getRarityStyles } from '../lib/utils.js';
-import { deltaToneClass, formatSignedDelta, formatSignedPct } from './pob/pob-format.js';
+import { PluginItemInsights } from './PluginItemInsights.js';
 
 interface PriceCheckPanelProps {
   /** Compact floating popover mode used directly over Path of Exile 2 */
@@ -303,21 +300,11 @@ export function PriceCheckPanel({ compactOverlay = false }: PriceCheckPanelProps
     settings,
     plugins,
     economy,
-    pobActiveBuild,
-    isPluginEnabled,
-    setActiveTab,
-    pobEquipItem,
     parseItemText,
     captureClipboardItem,
     refreshEconomy,
     showToast,
   } = useToolkitStore();
-
-  const pobEnabled = isPluginEnabled('pob');
-  const pobShowInPriceCheck =
-    pobEnabled && selectPluginConfig(plugins, POB_PLUGIN).showDeltaInPriceCheck;
-  const [inlinePobDelta, setInlinePobDelta] = useState<PobItemDeltaResult | null>(null);
-  const [inlinePobLoading, setInlinePobLoading] = useState(false);
 
   const pluginCfg: PriceCheckPluginConfig = useMemo(() => {
     const snap = plugins.find((p) => p.manifest.id === 'price-check');
@@ -342,34 +329,6 @@ export function PriceCheckPanel({ compactOverlay = false }: PriceCheckPanelProps
     setOnlineOnly(pluginCfg.defaultOnlineOnly);
     setIncludeItemLevel(pluginCfg.includeItemLevelByDefault);
   }, [pluginCfg.defaultOnlineOnly, pluginCfg.includeItemLevelByDefault]);
-
-  // Soft PoB integration: compute inline upgrade delta for the price-checked item when both plugins are active
-  useEffect(() => {
-    if (!pobShowInPriceCheck || !pobActiveBuild || !item?.rawText) {
-      setInlinePobDelta(null);
-      setInlinePobLoading(false);
-      return;
-    }
-    let cancelled = false;
-    setInlinePobLoading(true);
-    void window.poetoolkit
-      .pobEvaluateItemDelta({ buildId: pobActiveBuild.id, rawItemText: item.rawText })
-      .then((res) => {
-        if (!cancelled) {
-          setInlinePobDelta(res);
-          setInlinePobLoading(false);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setInlinePobDelta(null);
-          setInlinePobLoading(false);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [item?.rawText, pobActiveBuild, pobShowInPriceCheck]);
 
   useEffect(() => {
     if (!item) {
@@ -502,67 +461,11 @@ export function PriceCheckPanel({ compactOverlay = false }: PriceCheckPanelProps
 
   const rarityStyle = item ? getRarityStyles(item.rarity) : getRarityStyles('Normal');
 
-  const bestPobComp = inlinePobDelta
-    ? inlinePobDelta.comparisons.find((c) => c.slot === inlinePobDelta.bestSlot) ??
-      inlinePobDelta.comparisons[0]
-    : null;
-
-  const pobDeltaStrip =
-    pobShowInPriceCheck && pobActiveBuild && (inlinePobLoading || bestPobComp) ? (
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-500/30 bg-sky-500/8 px-2.5 py-1.5 text-[11px]">
-        {inlinePobLoading ? (
-          <span className="inline-flex items-center gap-1.5 text-zinc-400">
-            <Loader2 className="h-3 w-3 animate-spin text-sky-400" />
-            Comparing against PoB ({pobActiveBuild.name})...
-          </span>
-        ) : bestPobComp && inlinePobDelta ? (
-          <>
-            <div className="flex flex-wrap items-center gap-2 font-mono text-[10px]">
-              <span className="font-sans font-bold text-sky-300">
-                PoB ({bestPobComp.slot}):
-              </span>
-              <span className={cn('font-bold', deltaToneClass(bestPobComp.delta.dpsDelta))}>
-                DPS {formatSignedPct(bestPobComp.delta.dpsDeltaPct)}
-              </span>
-              <span className={cn('font-bold', deltaToneClass(bestPobComp.delta.ehpDelta))}>
-                EHP {formatSignedPct(bestPobComp.delta.ehpDeltaPct)}
-              </span>
-              {Math.abs(bestPobComp.delta.spiritDelta) >= 0.5 && (
-                <span className={deltaToneClass(bestPobComp.delta.spiritDelta)}>
-                  Spirit {formatSignedDelta(bestPobComp.delta.spiritDelta)}
-                </span>
-              )}
-            </div>
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() =>
-                  void pobEquipItem({
-                    buildId: inlinePobDelta.buildId,
-                    slot: bestPobComp.slot,
-                    rawOrPobItemText: inlinePobDelta.pobItemText,
-                    name: inlinePobDelta.itemName,
-                    baseType: inlinePobDelta.itemBaseType,
-                    rarity: inlinePobDelta.itemRarity,
-                    itemClass: inlinePobDelta.itemClass,
-                  })
-                }
-                className="rounded border border-emerald-500/45 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-200 hover:bg-emerald-500/25"
-              >
-                Equip to PoB
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab('pob')}
-                className="rounded border border-zinc-700 bg-obsidian-900 px-2 py-0.5 text-[10px] text-zinc-300 hover:border-amber-500/50 hover:text-amber-200"
-              >
-                Open PoB
-              </button>
-            </div>
-          </>
-        ) : null}
-      </div>
-    ) : null;
+  // Other plugins (e.g. PoB upgrade deltas) contribute insights about this item through their
+  // own ItemInsightComponent, isolated in their own error boundaries.
+  const itemInsights = item?.rawText ? (
+    <PluginItemInsights rawItemText={item.rawText} hostPluginId="price-check" />
+  ) : null;
 
   // ---- COMPACT FLOATING OVERLAY CONTENT (lives inside draggable/resizable FloatingOverlayCard) ----
   if (compactOverlay) {
@@ -663,7 +566,7 @@ export function PriceCheckPanel({ compactOverlay = false }: PriceCheckPanelProps
               />
             )}
 
-            {pobDeltaStrip}
+            {itemInsights}
 
             {/* Quick Base / Online toggles */}
             <div className="flex items-center justify-between px-1 text-[11px] text-zinc-400">
@@ -885,7 +788,7 @@ export function PriceCheckPanel({ compactOverlay = false }: PriceCheckPanelProps
         </div>
       ) : (
         <>
-          {pobDeltaStrip}
+          {itemInsights}
           <div className="grid min-h-0 flex-1 grid-cols-12 gap-3">
           {/* Left: Parsed Item & Mod Filter Selector */}
           <div className="col-span-6 flex min-h-0 flex-col overflow-hidden rounded-xl border border-zinc-800/90 bg-obsidian-900/80">

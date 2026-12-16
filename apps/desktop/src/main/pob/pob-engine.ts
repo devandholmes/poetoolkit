@@ -1,13 +1,15 @@
 /**
  * Main-process controller for the isolated `worker_threads` PoB Lua calculation engine:
- * manages lazy worker startup, serialized RPC timeouts, crash recovery, clean termination
- * on plugin disable/shutdown, and disposable smoke-probe workers for auto-update verification.
+ * manages lazy worker startup, a strictly serialized RPC queue (one request inside the worker at
+ * a time, timeouts measured from dispatch), worker recycling after a timeout or crash, latest-wins
+ * coalescing of superseded requests, clean termination on plugin disable/shutdown, and disposable
+ * smoke-probe workers for auto-update verification.
  *
  * @module
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { Worker } from 'node:worker_threads';
+import { Worker, type ResourceLimits } from 'node:worker_threads';
 import type {
   PobCalculationSummary,
   PobItemSlotComparison,
@@ -21,6 +23,59 @@ type PobWorkerPayload = PobWorkerRequest extends infer R
     ? Omit<R, 'id'>
     : never
   : never;
+
+/**
+ * SHA-256 of `rainsi-lua@1.10.4`'s prebuilt `wasm/lua-5.2.4.wasm` (dependency pinned exactly in
+ * `apps/desktop/package.json`). Its JS glue (in-memory WASI file system; no network, `fs`, or
+ * `child_process` use beyond loading this binary) was reviewed for that version. The worker refuses
+ * to load a binary with any other digest, so a dependency bump must update this value deliberately.
+ */
+export const RAINSI_LUA_524_WASM_SHA256 =
+  '8f2b0f33629721e3e3b0ded04b9a0537be23f3e6b7a34135326bf297c551b92d';
+
+/** V8 heap limits applied to every PoB worker so a runaway calculation cannot exhaust Main. */
+const POB_WORKER_RESOURCE_LIMITS: ResourceLimits = {
+  maxOldGenerationSizeMb: 768,
+  maxYoungGenerationSizeMb: 64,
+};
+
+/** Stable error codes carried by {@link PobEngineError}. */
+export type PobEngineErrorCode =
+  | 'SUPERSEDED'
+  | 'TIMEOUT'
+  | 'DISPOSED'
+  | 'NOT_RUNNING'
+  | 'WORKER_EXITED'
+  | 'WORKER_ERROR';
+
+/** Error raised by {@link PobLuaWorkerEngine}; branch on {@link PobEngineError.code}. */
+export class PobEngineError extends Error {
+  /**
+   * @param code - Stable error code.
+   * @param message - Human-readable description.
+   */
+  constructor(
+    readonly code: PobEngineErrorCode,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'PobEngineError';
+  }
+}
+
+/** Returns `true` when `err` is a {@link PobEngineError}, optionally with the given `code`. */
+export function isPobEngineError(err: unknown, code?: PobEngineErrorCode): err is PobEngineError {
+  return err instanceof PobEngineError && (code === undefined || err.code === code);
+}
+
+/** Per-call RPC options. */
+export interface PobEngineCallOptions {
+  /**
+   * Requests sharing a key are coalesced latest-wins: a newer request rejects any older queued
+   * (not yet dispatched) request with the same key with a `SUPERSEDED` {@link PobEngineError}.
+   */
+  supersedeKey?: string;
+}
 
 /** Result of an isolated runtime smoke-verification probe. */
 export interface PobSmokeProbeResult {
@@ -40,6 +95,8 @@ export interface PobSmokeProbeResult {
 export interface IPobLuaEngine {
   /** Current worker lifecycle state. */
   getWorkerState(): 'stopped' | 'starting' | 'ready' | 'error';
+  /** Runtime version the live worker was started against, or `null` when none is loaded. */
+  getLoadedRuntimeVersion?(): string | null;
   /** Initializes (or reloads) the live worker against `runtimeDir`. */
   ensureStarted(runtimeDir: string, runtimeVersion: string): Promise<{ version: string; treeVersion: string }>;
   /** Calculates a full PoB 2 build XML string. */
@@ -47,26 +104,32 @@ export interface IPobLuaEngine {
   /** Exports the resolved upstream passive tree graph. */
   getTreeGraph(treeVersion?: string): Promise<PobTreeGraph>;
   /** Evaluates a candidate clipboard item across one or more equipment slots. */
-  evaluateItemDelta(params: {
-    buildXml: string;
-    pobItemText: string;
-    candidateSlots: string[];
-    itemName: string;
-    itemBaseType: string;
-    itemRarity: string;
-    itemClass: string;
-  }): Promise<{ comparisons: PobItemSlotComparison[]; bestSlot: string }>;
+  evaluateItemDelta(
+    params: {
+      buildXml: string;
+      pobItemText: string;
+      candidateSlots: string[];
+      itemName: string;
+      itemBaseType: string;
+      itemRarity: string;
+      itemClass: string;
+    },
+    options?: PobEngineCallOptions,
+  ): Promise<{ comparisons: PobItemSlotComparison[]; bestSlot: string }>;
   /** Evaluates allocating or refunding passive node(s) against a build. */
-  evaluateNodeDelta(params: {
-    buildXml: string;
-    nodeId: number;
-    nodeName: string;
-    action: 'allocate' | 'refund';
-    pathNodeIds: number[];
-  }): Promise<PobNodeDeltaResult>;
+  evaluateNodeDelta(
+    params: {
+      buildXml: string;
+      nodeId: number;
+      nodeName: string;
+      action: 'allocate' | 'refund';
+      pathNodeIds: number[];
+    },
+    options?: PobEngineCallOptions,
+  ): Promise<PobNodeDeltaResult>;
   /** Spawns a disposable isolated worker to smoke-test a staged runtime before activation. */
   runIsolatedSmokeProbe(runtimeDir: string, runtimeVersion: string): Promise<PobSmokeProbeResult>;
-  /** Terminates the live worker immediately and rejects any in-flight calls. */
+  /** Terminates the live worker immediately and rejects any in-flight or queued calls. */
   dispose(): void;
 }
 
@@ -108,28 +171,104 @@ export function resolvePobWorkerPath(): string {
   return path.resolve(__dirname, 'pob-worker.js');
 }
 
-interface PendingRpc {
+/** RPC kinds with individually configurable timeouts. */
+export type PobEngineRpcKind =
+  | 'init'
+  | 'calculateBuild'
+  | 'getTreeGraph'
+  | 'evaluateItemDelta'
+  | 'evaluateNodeDelta';
+
+/** Default per-request timeouts, measured from dispatch to the worker. */
+export const DEFAULT_POB_ENGINE_TIMEOUTS_MS: Readonly<Record<PobEngineRpcKind, number>> = {
+  init: 30_000,
+  calculateBuild: 15_000,
+  getTreeGraph: 20_000,
+  evaluateItemDelta: 20_000,
+  evaluateNodeDelta: 15_000,
+};
+
+/** Construction options for {@link PobLuaWorkerEngine} (overrides are mainly for tests). */
+export interface PobLuaWorkerEngineOptions {
+  /** Worker script path (defaults to {@link resolvePobWorkerPath}). */
+  workerPath?: string;
+  /** Lua WASM binary path (defaults to {@link resolveLua52WasmPath}). */
+  wasmPath?: string;
+  /**
+   * Expected SHA-256 of the WASM binary (defaults to {@link RAINSI_LUA_524_WASM_SHA256});
+   * `null` skips the check (tests with a stand-in worker).
+   */
+  wasmSha256?: string | null;
+  /** Per-request timeout overrides. */
+  timeoutsMs?: Partial<Record<PobEngineRpcKind, number>>;
+}
+
+interface QueuedRpc {
+  payload: PobWorkerPayload;
+  timeoutMs: number;
+  supersedeKey?: string;
   resolve: (value: unknown) => void;
   reject: (err: Error) => void;
+}
+
+interface InFlightRpc {
+  id: number;
+  entry: QueuedRpc;
   timer: ReturnType<typeof setTimeout>;
 }
 
 /**
  * Production {@link IPobLuaEngine} backed by an isolated Node `worker_threads` worker.
+ *
+ * Requests are queued in Main and dispatched one at a time, so each timeout measures only the
+ * request's own execution. A timed-out or crashed worker is terminated immediately (a WASM Lua call
+ * cannot be interrupted) and the engine moves to `'error'`, so the next
+ * {@link IPobLuaEngine.ensureStarted} boots a fresh worker instead of queueing behind a hung one.
  */
 export class PobLuaWorkerEngine implements IPobLuaEngine {
   private worker: Worker | null = null;
   private workerState: 'stopped' | 'starting' | 'ready' | 'error' = 'stopped';
   private activeDir: string | null = null;
   private activeVersion: string | null = null;
+  private activeTreeVersion = '1_0';
+  private generation = 0;
   private nextId = 1;
-  private pending = new Map<number, PendingRpc>();
+  private readonly queue: QueuedRpc[] = [];
+  private inFlight: InFlightRpc | null = null;
   private bootPromise: Promise<{ version: string; treeVersion: string }> | null = null;
+  private readonly timeouts: Record<PobEngineRpcKind, number>;
 
-  constructor(private readonly debug = false) {}
+  /**
+   * @param debug - Forward Lua `ConPrintf` output to the console.
+   * @param options - Worker/WASM path and timeout overrides.
+   */
+  constructor(
+    private readonly debug = false,
+    private readonly options: PobLuaWorkerEngineOptions = {},
+  ) {
+    this.timeouts = { ...DEFAULT_POB_ENGINE_TIMEOUTS_MS, ...options.timeoutsMs };
+  }
+
+  private workerPath(): string {
+    return this.options.workerPath ?? resolvePobWorkerPath();
+  }
+
+  private wasmPath(): string {
+    return this.options.wasmPath ?? resolveLua52WasmPath();
+  }
+
+  private wasmSha256(): string | undefined {
+    return this.options.wasmSha256 === null
+      ? undefined
+      : (this.options.wasmSha256 ?? RAINSI_LUA_524_WASM_SHA256);
+  }
 
   getWorkerState(): 'stopped' | 'starting' | 'ready' | 'error' {
     return this.workerState;
+  }
+
+  getLoadedRuntimeVersion(): string | null {
+    return this.worker && this.workerState === 'ready' ? this.activeVersion : null;
   }
 
   async ensureStarted(
@@ -137,137 +276,159 @@ export class PobLuaWorkerEngine implements IPobLuaEngine {
     runtimeVersion: string,
   ): Promise<{ version: string; treeVersion: string }> {
     const normalizedDir = path.resolve(runtimeDir);
-    if (
-      this.worker &&
-      this.workerState === 'ready' &&
-      this.activeDir === normalizedDir &&
-      this.activeVersion === runtimeVersion
-    ) {
-      return { version: runtimeVersion, treeVersion: '1_0' };
+    const sameRuntime = this.activeDir === normalizedDir && this.activeVersion === runtimeVersion;
+    if (this.worker && this.workerState === 'ready' && sameRuntime) {
+      return { version: runtimeVersion, treeVersion: this.activeTreeVersion };
     }
-
-    if (
-      this.bootPromise &&
-      this.activeDir === normalizedDir &&
-      this.activeVersion === runtimeVersion
-    ) {
+    if (this.bootPromise && sameRuntime) {
       return this.bootPromise;
     }
 
     this.dispose();
+    const gen = this.generation;
     this.workerState = 'starting';
     this.activeDir = normalizedDir;
     this.activeVersion = runtimeVersion;
 
-    const workerPath = resolvePobWorkerPath();
-    const wasmPath = resolveLua52WasmPath();
-
-    const worker = new Worker(workerPath);
+    const worker = new Worker(this.workerPath(), { resourceLimits: POB_WORKER_RESOURCE_LIMITS });
     this.worker = worker;
 
     worker.on('message', (msg: PobWorkerResponse) => {
-      const entry = this.pending.get(msg.id);
-      if (!entry) return;
-      clearTimeout(entry.timer);
-      this.pending.delete(msg.id);
-      if (msg.ok) entry.resolve(msg.result);
-      else entry.reject(new Error(msg.error));
+      if (this.worker !== worker) return;
+      this.settleInFlight(msg);
     });
-
     worker.on('error', (err) => {
-      this.workerState = 'error';
-      this.rejectAllPending(err instanceof Error ? err : new Error(String(err)));
+      if (this.worker !== worker) return;
+      this.recycle(
+        new PobEngineError('WORKER_ERROR', `PoB Lua worker crashed: ${err instanceof Error ? err.message : String(err)}`),
+      );
     });
-
     worker.on('exit', (code) => {
-      if (this.worker === worker) {
-        this.worker = null;
-        if (this.workerState !== 'stopped') {
-          this.workerState = code === 0 ? 'stopped' : 'error';
-        }
-        this.rejectAllPending(new Error(`PoB Lua worker exited (code ${code}).`));
-      }
+      if (this.worker !== worker) return;
+      this.recycle(new PobEngineError('WORKER_EXITED', `PoB Lua worker exited (code ${code}).`));
     });
 
-    this.bootPromise = this.sendRpc<{ version: string; treeVersion: string }>(
+    const boot = this.enqueue<{ version: string; treeVersion: string }>(
       {
         type: 'init',
         runtimeDir: normalizedDir,
         runtimeVersion,
-        wasmPath,
+        wasmPath: this.wasmPath(),
+        wasmSha256: this.wasmSha256(),
         debug: this.debug,
       },
-      30_000,
-    )
-      .then((res) => {
-        this.workerState = 'ready';
+      this.timeouts.init,
+    ).then(
+      (res) => {
+        if (gen === this.generation) {
+          this.workerState = 'ready';
+          this.activeTreeVersion = res.treeVersion || this.activeTreeVersion;
+        }
         return res;
-      })
-      .catch((err) => {
-        this.workerState = 'error';
+      },
+      (err: unknown) => {
+        if (gen === this.generation && this.workerState === 'starting') {
+          this.workerState = 'error';
+        }
         throw err;
-      })
-      .finally(() => {
+      },
+    );
+    const tracked = boot.finally(() => {
+      if (gen === this.generation && this.bootPromise === tracked) {
         this.bootPromise = null;
-      });
-
-    return this.bootPromise;
+      }
+    });
+    this.bootPromise = tracked;
+    return tracked;
   }
 
   async calculateBuild(xml: string): Promise<PobCalculationSummary> {
-    return this.sendRpc<PobCalculationSummary>({ type: 'calculateBuild', xml }, 15_000);
+    return this.enqueue<PobCalculationSummary>({ type: 'calculateBuild', xml }, this.timeouts.calculateBuild);
   }
 
   async getTreeGraph(treeVersion?: string): Promise<PobTreeGraph> {
-    return this.sendRpc<PobTreeGraph>({ type: 'getTreeGraph', treeVersion }, 20_000);
+    return this.enqueue<PobTreeGraph>({ type: 'getTreeGraph', treeVersion }, this.timeouts.getTreeGraph);
   }
 
-  async evaluateItemDelta(params: {
-    buildXml: string;
-    pobItemText: string;
-    candidateSlots: string[];
-    itemName: string;
-    itemBaseType: string;
-    itemRarity: string;
-    itemClass: string;
-  }): Promise<{ comparisons: PobItemSlotComparison[]; bestSlot: string }> {
-    return this.sendRpc<{ comparisons: PobItemSlotComparison[]; bestSlot: string }>(
+  async evaluateItemDelta(
+    params: {
+      buildXml: string;
+      pobItemText: string;
+      candidateSlots: string[];
+      itemName: string;
+      itemBaseType: string;
+      itemRarity: string;
+      itemClass: string;
+    },
+    options?: PobEngineCallOptions,
+  ): Promise<{ comparisons: PobItemSlotComparison[]; bestSlot: string }> {
+    return this.enqueue<{ comparisons: PobItemSlotComparison[]; bestSlot: string }>(
       { type: 'evaluateItemDelta', ...params },
-      20_000,
+      this.timeouts.evaluateItemDelta,
+      options?.supersedeKey,
     );
   }
 
-  async evaluateNodeDelta(params: {
-    buildXml: string;
-    nodeId: number;
-    nodeName: string;
-    action: 'allocate' | 'refund';
-    pathNodeIds: number[];
-  }): Promise<PobNodeDeltaResult> {
-    return this.sendRpc<PobNodeDeltaResult>({ type: 'evaluateNodeDelta', ...params }, 15_000);
+  async evaluateNodeDelta(
+    params: {
+      buildXml: string;
+      nodeId: number;
+      nodeName: string;
+      action: 'allocate' | 'refund';
+      pathNodeIds: number[];
+    },
+    options?: PobEngineCallOptions,
+  ): Promise<PobNodeDeltaResult> {
+    return this.enqueue<PobNodeDeltaResult>(
+      { type: 'evaluateNodeDelta', ...params },
+      this.timeouts.evaluateNodeDelta,
+      options?.supersedeKey,
+    );
   }
 
   async runIsolatedSmokeProbe(
     runtimeDir: string,
     runtimeVersion: string,
   ): Promise<PobSmokeProbeResult> {
-    const workerPath = resolvePobWorkerPath();
-    const wasmPath = resolveLua52WasmPath();
-    const probe = new Worker(workerPath);
+    const workerPath = this.workerPath();
+    const wasmPath = this.wasmPath();
+    const probe = new Worker(workerPath, { resourceLimits: POB_WORKER_RESOURCE_LIMITS });
+    let probeFailure: Error | null = null;
+    const failureListeners = new Set<(err: Error) => void>();
+    const failProbe = (err: Error) => {
+      probeFailure ??= err;
+      for (const listener of failureListeners) listener(err);
+    };
+    probe.on('error', (err) => failProbe(err instanceof Error ? err : new Error(String(err))));
+    probe.on('exit', (code) => failProbe(new Error(`Smoke probe worker exited (code ${code}).`)));
 
     const callProbe = <T>(payload: PobWorkerPayload, timeoutMs: number): Promise<T> =>
       new Promise<T>((resolve, reject) => {
+        if (probeFailure) {
+          reject(probeFailure);
+          return;
+        }
         const reqId = this.nextId++;
-        const timer = setTimeout(() => {
-          reject(new Error(`Smoke probe timed out after ${timeoutMs}ms (${payload.type}).`));
-        }, timeoutMs);
-        const onMsg = (msg: PobWorkerResponse) => {
-          if (msg.id !== reqId) return;
+        const cleanup = () => {
           clearTimeout(timer);
           probe.off('message', onMsg);
+          failureListeners.delete(onFailure);
+        };
+        const timer = setTimeout(() => {
+          cleanup();
+          reject(new Error(`Smoke probe timed out after ${timeoutMs}ms (${payload.type}).`));
+        }, timeoutMs);
+        const onFailure = (err: Error) => {
+          cleanup();
+          reject(err);
+        };
+        const onMsg = (msg: PobWorkerResponse) => {
+          if (msg.id !== reqId) return;
+          cleanup();
           if (msg.ok) resolve(msg.result as T);
           else reject(new Error(msg.error));
         };
+        failureListeners.add(onFailure);
         probe.on('message', onMsg);
         probe.postMessage({ ...payload, id: reqId });
       });
@@ -279,6 +440,7 @@ export class PobLuaWorkerEngine implements IPobLuaEngine {
           runtimeDir: path.resolve(runtimeDir),
           runtimeVersion,
           wasmPath,
+          wasmSha256: this.wasmSha256(),
           debug: false,
         },
         30_000,
@@ -295,9 +457,10 @@ export class PobLuaWorkerEngine implements IPobLuaEngine {
   }
 
   dispose(): void {
+    this.generation++;
     this.workerState = 'stopped';
     this.bootPromise = null;
-    this.rejectAllPending(new Error('PoB Lua worker disposed.'));
+    this.rejectAll(new PobEngineError('DISPOSED', 'PoB Lua worker disposed.'));
     if (this.worker) {
       const w = this.worker;
       this.worker = null;
@@ -305,31 +468,89 @@ export class PobLuaWorkerEngine implements IPobLuaEngine {
     }
   }
 
-  private sendRpc<T>(payload: PobWorkerPayload, timeoutMs: number): Promise<T> {
-    const worker = this.worker;
-    if (!worker) {
-      return Promise.reject(new Error('PoB Lua worker is not running.'));
+  /** Terminates a hung or crashed worker and fails every pending call; the next boot starts fresh. */
+  private recycle(reason: PobEngineError): void {
+    this.generation++;
+    this.workerState = 'error';
+    this.bootPromise = null;
+    this.rejectAll(reason);
+    if (this.worker) {
+      const w = this.worker;
+      this.worker = null;
+      void w.terminate();
     }
-    const id = this.nextId++;
+  }
+
+  private enqueue<T>(payload: PobWorkerPayload, timeoutMs: number, supersedeKey?: string): Promise<T> {
+    if (!this.worker) {
+      return Promise.reject(new PobEngineError('NOT_RUNNING', 'PoB Lua worker is not running.'));
+    }
     return new Promise<T>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pending.delete(id);
-        reject(new Error(`PoB Lua worker timed out after ${timeoutMs}ms (${payload.type}).`));
-      }, timeoutMs);
-      this.pending.set(id, {
-        resolve: resolve as (v: unknown) => void,
+      if (supersedeKey) {
+        for (let i = this.queue.length - 1; i >= 0; i--) {
+          const queued = this.queue[i];
+          if (queued.supersedeKey === supersedeKey) {
+            this.queue.splice(i, 1);
+            queued.reject(
+              new PobEngineError('SUPERSEDED', `PoB request superseded by a newer ${payload.type} request.`),
+            );
+          }
+        }
+      }
+      const entry: QueuedRpc = {
+        payload,
+        timeoutMs,
+        supersedeKey,
+        resolve: resolve as (value: unknown) => void,
         reject,
-        timer,
-      });
-      worker.postMessage({ ...payload, id });
+      };
+      // `init` must run before anything else queued against this worker.
+      if (payload.type === 'init') this.queue.unshift(entry);
+      else this.queue.push(entry);
+      this.pump();
     });
   }
 
-  private rejectAllPending(err: Error): void {
-    for (const [id, entry] of this.pending.entries()) {
-      clearTimeout(entry.timer);
-      entry.reject(err);
-      this.pending.delete(id);
+  private pump(): void {
+    if (this.inFlight || !this.worker) return;
+    const entry = this.queue.shift();
+    if (!entry) return;
+    const id = this.nextId++;
+    const timer = setTimeout(() => {
+      if (this.inFlight?.id !== id) return;
+      this.inFlight = null;
+      entry.reject(
+        new PobEngineError('TIMEOUT', `PoB Lua worker timed out after ${entry.timeoutMs}ms (${entry.payload.type}).`),
+      );
+      this.recycle(
+        new PobEngineError(
+          'TIMEOUT',
+          `PoB Lua worker was restarted after a ${entry.payload.type} request timed out.`,
+        ),
+      );
+    }, entry.timeoutMs);
+    this.inFlight = { id, entry, timer };
+    this.worker.postMessage({ ...entry.payload, id });
+  }
+
+  private settleInFlight(msg: PobWorkerResponse): void {
+    const current = this.inFlight;
+    if (!current || current.id !== msg.id) return;
+    clearTimeout(current.timer);
+    this.inFlight = null;
+    if (msg.ok) current.entry.resolve(msg.result);
+    else current.entry.reject(new Error(msg.error));
+    this.pump();
+  }
+
+  private rejectAll(err: Error): void {
+    const current = this.inFlight;
+    this.inFlight = null;
+    if (current) {
+      clearTimeout(current.timer);
+      current.entry.reject(err);
     }
+    const pending = this.queue.splice(0);
+    for (const entry of pending) entry.reject(err);
   }
 }

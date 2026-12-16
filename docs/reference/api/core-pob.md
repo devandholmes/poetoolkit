@@ -31,6 +31,16 @@ queue utilities, runtime smoke-check validator, and the built-in `pob` plugin de
 ```{tsapi} packages/core/src/pob/tree-graph.ts
 ```
 
+## Incremental passive tree edits
+
+```{tsapi} packages/core/src/pob/tree-edit.ts
+```
+
+## Runtime file set & upstream manifest
+
+```{tsapi} packages/core/src/pob/runtime-files.ts
+```
+
 ## Runtime smoke-check verification
 
 ```{tsapi} packages/core/src/pob/smoke-build.ts

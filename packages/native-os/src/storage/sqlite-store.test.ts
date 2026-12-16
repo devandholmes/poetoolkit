@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
 import {
   createBlankPobBuild,
@@ -318,5 +319,66 @@ describe('LocalSqliteStore', () => {
     store.deletePobRuntimeVersion('0.26.0');
     expect(store.listPobRuntimeVersions()).toHaveLength(1);
     store.close();
+  });
+
+  it('migrates v2 runtime tables, round-trips provenance, and rebuilds unreadable build JSON from XML', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'poetoolkit-sqlite-v2-'));
+    const dbPath = path.join(dir, 'v2.sqlite');
+    try {
+      // A schema-v2 database: pob_runtime_versions without the provenance columns.
+      const legacy = new DatabaseSync(dbPath);
+      legacy.exec(`CREATE TABLE pob_runtime_versions (
+        version TEXT PRIMARY KEY, tag_name TEXT NOT NULL, archive_sha256 TEXT NOT NULL,
+        manifest_sha256 TEXT NOT NULL, tree_version TEXT NOT NULL, install_path TEXT NOT NULL,
+        smoke_passed INTEGER NOT NULL DEFAULT 0, is_active INTEGER NOT NULL DEFAULT 0,
+        is_bundled INTEGER NOT NULL DEFAULT 0, installed_at_ms INTEGER NOT NULL)`);
+      legacy
+        .prepare('INSERT INTO pob_runtime_versions VALUES (?, ?, ?, ?, ?, ?, 1, 1, 1, 1)')
+        .run('0.25.0', 'v0.25.0', 'a', 'b', '1_0', '/pob/0.25.0');
+      legacy.close();
+
+      const store = new LocalSqliteStore(dbPath);
+      expect(store.getStats().schemaVersion).toBe(SQLITE_SCHEMA_VERSION);
+      const migrated = store.getActivePobRuntimeVersion();
+      expect(migrated?.version).toBe('0.25.0');
+      expect(migrated?.commitSha).toBeUndefined();
+
+      store.upsertPobRuntimeVersion({
+        ...migrated!,
+        version: '0.26.0',
+        commitSha: '3d6df1a',
+        manifestVerifiedFiles: 1281,
+      });
+      expect(store.getActivePobRuntimeVersion()).toMatchObject({
+        version: '0.26.0',
+        commitSha: '3d6df1a',
+        manifestVerifiedFiles: 1281,
+      });
+
+      // doc_json no longer matches the schema: the build is rebuilt from its canonical XML.
+      const build = createBlankPobBuild({ id: 'b-corrupt', name: 'Survivor', level: 42, nowMs: 5000 });
+      store.savePobBuild(build, serializePobXml(build));
+      store.close();
+      const raw = new DatabaseSync(dbPath);
+      raw.prepare("UPDATE pob_builds SET doc_json = '{\"broken\":' WHERE id = ?").run('b-corrupt');
+      raw.close();
+
+      const reopened = new LocalSqliteStore(dbPath);
+      const rebuilt = reopened.getPobBuild('b-corrupt');
+      expect(rebuilt?.doc.name).toBe('Survivor');
+      expect(rebuilt?.doc.level).toBe(42);
+      expect(rebuilt?.doc.createdAtMs).toBe(build.createdAtMs);
+
+      // Both copies unreadable: the build is skipped instead of crashing callers.
+      reopened.close();
+      const raw2 = new DatabaseSync(dbPath);
+      raw2.prepare("UPDATE pob_builds SET xml_text = 'not xml' WHERE id = ?").run('b-corrupt');
+      raw2.close();
+      const last = new LocalSqliteStore(dbPath);
+      expect(last.getPobBuild('b-corrupt')).toBeNull();
+      last.close();
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

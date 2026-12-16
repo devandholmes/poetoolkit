@@ -38,5 +38,7 @@ export * from './pob/types.js';
 export * from './pob/codec.js';
 export * from './pob/item-converter.js';
 export * from './pob/tree-graph.js';
+export * from './pob/tree-edit.js';
+export * from './pob/runtime-files.js';
 export * from './pob/smoke-build.js';
 export * from './modules/manifest.js';

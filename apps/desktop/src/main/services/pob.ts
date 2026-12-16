@@ -14,6 +14,7 @@
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import {
+  applyPobPassiveTreeEdit,
   createBlankPobBuild,
   decodePobShareCode,
   encodePobShareCode,
@@ -21,8 +22,11 @@ import {
   normalizeClipboardItemForPob,
   parsePobbInUrl,
   parsePobXml,
+  POB_XML_MAX_BYTES,
   PobBuildDocumentSchema,
   prepareClipboardItemForPob,
+  sanitizePobNodeIds,
+  sanitizePobPassiveTreeEdit,
   serializePobXml,
   type DebugLogLevel,
   type DebugLogScope,
@@ -33,6 +37,7 @@ import {
   type PobCalculationSummary,
   type PobItemDeltaResult,
   type PobNodeDeltaResult,
+  type PobPassiveTreeEdit,
   type PobPluginConfig,
   type PobRuntimeStatus,
   type PobRuntimeVersionRecord,
@@ -53,13 +58,24 @@ import { PobRuntimeUpdater } from '../pob/pob-updater.js';
 export type { PobActiveBuildChangedPayload, PobBuildExportResult, PobBuildMutationResult };
 
 const POB_UPDATE_CHECK_TTL_MS = 12 * 60 * 60 * 1000;
+const POB_LAST_CHECK_KEY = 'pob:runtime:lastCheck';
 const POB_TREE_CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const CLIPBOARD_POLL_MS = 250;
 
 const NODE_ZLIB_CODEC: PobZlibCodec = {
   deflate: (data: Uint8Array) => new Uint8Array(zlib.deflateSync(Buffer.from(data))),
-  inflate: (data: Uint8Array) => new Uint8Array(zlib.inflateSync(Buffer.from(data))),
+  inflate: (data: Uint8Array, maxOutputBytes?: number) =>
+    new Uint8Array(
+      zlib.inflateSync(Buffer.from(data), { maxOutputLength: maxOutputBytes ?? POB_XML_MAX_BYTES }),
+    ),
 };
+
+/** `supersedeKey`s for latest-wins engine requests (see `PobEngineCallOptions`). */
+const NODE_DELTA_SUPERSEDE_KEY = 'node-delta';
+const CLIPBOARD_DELTA_SUPERSEDE_KEY = 'item-delta:clipboard';
+
+/** How a saved build is recalculated by {@link PobService.saveBuild}. */
+export type PobRecalculateMode = boolean | 'background';
 
 /** Optional host callbacks and test hooks injected into {@link PobService}. */
 export interface PobServiceCallbacks {
@@ -97,6 +113,8 @@ export class PobService {
   private clipboardEvalInFlight = false;
   private pendingClipboardText: string | null = null;
   private disposed = false;
+  /** Per-build background recalculation state (latest-wins, one calculation per build at a time). */
+  private readonly recalcState = new Map<string, { running: boolean; dirty: boolean }>();
 
   constructor(
     private readonly userDataDir: string,
@@ -128,17 +146,21 @@ export class PobService {
    * against it.
    */
   async ensureEngineReady(): Promise<PobRuntimeVersionRecord> {
-    if (!this.isPluginEnabled()) {
-      throw new Error('Path of Building plugin is disabled.');
-    }
-    const active = this.updater.ensureActiveRuntimeInstalled();
+    this.assertUsable();
+    const active = await this.updater.ensureActiveRuntimeInstalled();
     if (!active) {
       throw new Error(
         'No PathOfBuilding-PoE2 runtime is installed. Check for updates in Settings → Path of Building.',
       );
     }
+    // The plugin may have been disabled (or the app shut down) while the runtime was extracted.
+    this.assertUsable();
 
-    if (this.engine.getWorkerState() !== 'ready') {
+    const loadedVersion = this.engine.getLoadedRuntimeVersion?.();
+    const needsStart =
+      this.engine.getWorkerState() !== 'ready' ||
+      (loadedVersion !== undefined && loadedVersion !== active.version);
+    if (needsStart) {
       this.callbacks.log?.('info', 'POB', 'worker:starting', {
         version: active.version,
         treeVersion: active.treeVersion,
@@ -163,27 +185,28 @@ export class PobService {
     if (this.disposed || !this.isPluginEnabled()) return;
 
     try {
-      this.updater.ensureActiveRuntimeInstalled();
+      await this.updater.sweepStaleWorkDirs();
+      await this.updater.ensureActiveRuntimeInstalled();
       this.callbacks.onRuntimeStatus(this.updater.getStatus());
     } catch (err) {
       this.callbacks.log?.('warn', 'POB', 'fallback:extract:error', {
         error: err instanceof Error ? err.message : String(err),
       });
     }
+    if (this.disposed || !this.isPluginEnabled()) return;
 
     this.syncClipboardObserver();
 
     const cfg = this.getConfig();
-    if (cfg.autoCheckRuntimeUpdates && !this.localDb.getCachedApi('pob:runtime:lastCheck')) {
+    if (cfg.autoCheckRuntimeUpdates && !this.localDb.getCachedApi(POB_LAST_CHECK_KEY)) {
       try {
-        const status = await this.updater.checkForUpdates();
-        this.localDb.setCachedApi(
-          'pob:runtime:lastCheck',
-          'pob',
-          { checkedAtMs: Date.now(), status: status.updateStatus },
-          POB_UPDATE_CHECK_TTL_MS,
-        );
-        if (cfg.autoInstallRuntimeUpdates && status.updateStatus === 'update-available') {
+        const status = await this.checkRuntimeUpdate();
+        if (
+          cfg.autoInstallRuntimeUpdates &&
+          status.updateStatus === 'update-available' &&
+          !this.disposed &&
+          this.isPluginEnabled()
+        ) {
           await this.installRuntimeUpdate();
         }
       } catch (err) {
@@ -191,6 +214,15 @@ export class PobService {
           error: err instanceof Error ? err.message : String(err),
         });
       }
+    }
+  }
+
+  private assertUsable(): void {
+    if (this.disposed) {
+      throw new Error('Path of Building service has shut down.');
+    }
+    if (!this.isPluginEnabled()) {
+      throw new Error('Path of Building plugin is disabled.');
     }
   }
 
@@ -214,19 +246,6 @@ export class PobService {
     this.syncClipboardObserver();
   }
 
-  /** @deprecated Alias kept for callers toggling enablement directly. */
-  onPluginStateChanged(enabled: boolean): void {
-    if (!enabled) {
-      this.stopClipboardObserver();
-      this.engine.dispose();
-      this.callbacks.onRuntimeStatus(this.updater.getStatus());
-      this.callbacks.log?.('info', 'POB', 'plugin:disabled:disposed-worker');
-      return;
-    }
-    this.syncClipboardObserver();
-    this.callbacks.onRuntimeStatus(this.updater.getStatus());
-  }
-
   /** Starts or stops the clipboard observer to match the current plugin config and enablement. */
   syncClipboardObserver(): void {
     if (this.disposed || !this.isPluginEnabled() || !this.getConfig().autoCompareClipboardItems) {
@@ -247,8 +266,20 @@ export class PobService {
   /** Checks GitHub Releases for a newer tagged `PathOfBuilding-PoE2` release. */
   async checkRuntimeUpdate(): Promise<PobRuntimeStatus> {
     const status = await this.updater.checkForUpdates();
+    if (status.updateStatus === 'error') {
+      // Retry sooner than the normal throttle, but respect a GitHub rate-limit reset time.
+      if (status.nextCheckAfterMs && status.nextCheckAfterMs > Date.now()) {
+        this.localDb.setCachedApi(
+          POB_LAST_CHECK_KEY,
+          'pob',
+          { checkedAtMs: Date.now(), status: status.updateStatus },
+          status.nextCheckAfterMs - Date.now(),
+        );
+      }
+      return status;
+    }
     this.localDb.setCachedApi(
-      'pob:runtime:lastCheck',
+      POB_LAST_CHECK_KEY,
       'pob',
       { checkedAtMs: Date.now(), status: status.updateStatus },
       POB_UPDATE_CHECK_TTL_MS,
@@ -259,7 +290,9 @@ export class PobService {
   /** Downloads, smoke-verifies, and atomically activates the latest upstream PoB release. */
   async installRuntimeUpdate(): Promise<PobRuntimeStatus> {
     const prevVersion = this.updater.getStatus().activeVersion;
-    const status = await this.updater.installLatestUpdate();
+    const status = await this.updater.installLatestUpdate({
+      canStartWorker: () => !this.disposed && this.isPluginEnabled(),
+    });
     if (status.activeVersion && status.activeVersion !== prevVersion) {
       this.localDb.clearApiCache('pob-tree');
     }
@@ -268,8 +301,13 @@ export class PobService {
 
   /** Switches the active PoB runtime back to another installed version and reloads the worker. */
   async rollbackRuntime(version: string): Promise<PobRuntimeStatus> {
-    const status = await this.updater.rollbackToVersion(version);
-    this.localDb.clearApiCache('pob-tree');
+    const prevVersion = this.updater.getStatus().activeVersion;
+    const status = await this.updater.rollbackToVersion(version, {
+      canStartWorker: () => !this.disposed && this.isPluginEnabled(),
+    });
+    if (status.activeVersion !== prevVersion) {
+      this.localDb.clearApiCache('pob-tree');
+    }
     return status;
   }
 
@@ -301,7 +339,7 @@ export class PobService {
     startNodeId?: number;
     activate?: boolean;
   }): Promise<PobBuildMutationResult> {
-    const activeRuntime = this.updater.ensureActiveRuntimeInstalled();
+    const activeRuntime = await this.updater.ensureActiveRuntimeInstalled();
     const treeVersion = params.treeVersion || activeRuntime?.treeVersion || '1_0';
     const doc = createBlankPobBuild({
       id: `pob_${crypto.randomUUID().slice(0, 12)}`,
@@ -316,10 +354,16 @@ export class PobService {
     return this.saveBuild(doc, { setActive: params.activate ?? true, recalculate: true });
   }
 
-  /** Validates, serializes, and persists a build document, optionally recalculating its stats. */
+  /**
+   * Validates, serializes, and persists a build document, optionally recalculating its stats.
+   *
+   * The save itself is synchronous (before the first `await`), so concurrent mutations always
+   * read the latest persisted build. With `recalculate: 'background'` the call returns right after
+   * saving (`summaryPending: true`) and the fresh summary is broadcast via `onActiveBuildChanged`.
+   */
   async saveBuild(
     inputDoc: PobBuildDocument,
-    options?: { setActive?: boolean; recalculate?: boolean },
+    options?: { setActive?: boolean; recalculate?: PobRecalculateMode },
   ): Promise<PobBuildMutationResult> {
     const parsed = PobBuildDocumentSchema.parse({
       ...inputDoc,
@@ -329,13 +373,26 @@ export class PobService {
     const xml = serializePobXml(parsed);
     this.localDb.savePobBuild(parsed, xml, { isActive: options?.setActive });
 
+    const recalculate = options?.recalculate ?? true;
+    if (recalculate === 'background') {
+      const builds = this.localDb.listPobBuilds();
+      this.emitActiveBuildSnapshot(builds);
+      this.scheduleRecalculation(parsed.id);
+      return {
+        doc: parsed,
+        summary: this.localDb.getPobBuild(parsed.id)?.summary ?? null,
+        builds,
+        summaryPending: true,
+      };
+    }
+
     let summary: PobCalculationSummary | null = null;
     const warnings: string[] = [];
-    if (options?.recalculate !== false) {
+    if (recalculate) {
       try {
         await this.ensureEngineReady();
         summary = await this.engine.calculateBuild(xml);
-        this.localDb.updatePobBuildSummary(parsed.id, summary);
+        this.persistSummaryIfCurrent(parsed.id, xml, summary);
       } catch (err) {
         warnings.push(err instanceof Error ? err.message : 'Build calculation deferred.');
       }
@@ -346,6 +403,59 @@ export class PobService {
     const builds = this.localDb.listPobBuilds();
     this.emitActiveBuildSnapshot(builds);
     return { doc: parsed, summary, builds, warnings: warnings.length > 0 ? warnings : undefined };
+  }
+
+  /**
+   * Stores `summary` only if the build still has the exact XML it was calculated from, so a slow
+   * calculation can never overwrite the summary of a newer edit.
+   *
+   * @returns `true` when the summary was stored.
+   */
+  private persistSummaryIfCurrent(buildId: string, calculatedXml: string, summary: PobCalculationSummary): boolean {
+    const latest = this.localDb.getPobBuild(buildId);
+    if (!latest || latest.xmlText !== calculatedXml) return false;
+    this.localDb.updatePobBuildSummary(buildId, summary);
+    return true;
+  }
+
+  /**
+   * Recalculates a build in the background, latest-wins: edits arriving while a calculation runs
+   * mark the build dirty, and one more calculation runs on the newest XML afterwards.
+   */
+  private scheduleRecalculation(buildId: string): void {
+    const existing = this.recalcState.get(buildId);
+    if (existing?.running) {
+      existing.dirty = true;
+      return;
+    }
+    const state = { running: true, dirty: false };
+    this.recalcState.set(buildId, state);
+    void (async () => {
+      try {
+        do {
+          state.dirty = false;
+          const rec = this.localDb.getPobBuild(buildId);
+          if (!rec || this.disposed || !this.isPluginEnabled()) break;
+          try {
+            await this.ensureEngineReady();
+            const summary = await this.engine.calculateBuild(rec.xmlText);
+            if (this.persistSummaryIfCurrent(buildId, rec.xmlText, summary)) {
+              this.emitActiveBuildSnapshot(this.localDb.listPobBuilds());
+            } else {
+              state.dirty = true;
+            }
+          } catch (err) {
+            this.callbacks.log?.('warn', 'POB', 'build:recalculate:error', {
+              error: err instanceof Error ? err.message : String(err),
+            });
+            break;
+          }
+        } while (state.dirty && !this.disposed);
+      } finally {
+        state.running = false;
+        if (this.recalcState.get(buildId) === state) this.recalcState.delete(buildId);
+      }
+    })();
   }
 
   /** Duplicates an existing saved build under a new ID and name. */
@@ -387,14 +497,17 @@ export class PobService {
     if (!this.localDb.setActivePobBuild(id)) {
       throw new Error(`Build "${id}" was not found.`);
     }
-    const rec = this.localDb.getPobBuild(id)!;
+    const rec = this.localDb.getPobBuild(id);
+    if (!rec) {
+      throw new Error(`Build "${id}" could not be loaded; its saved data is unreadable.`);
+    }
     let summary = rec.summary;
     const warnings: string[] = [];
     if (!summary) {
       try {
         await this.ensureEngineReady();
         summary = await this.engine.calculateBuild(rec.xmlText);
-        this.localDb.updatePobBuildSummary(rec.doc.id, summary);
+        this.persistSummaryIfCurrent(rec.doc.id, rec.xmlText, summary);
       } catch (err) {
         warnings.push(err instanceof Error ? err.message : 'Unable to calculate active build.');
       }
@@ -423,13 +536,16 @@ export class PobService {
     if (!trimmed) {
       throw new Error('Paste a PoB 2 share code, XML document, or pobb.in link to import.');
     }
+    if (trimmed.length > POB_XML_MAX_BYTES) {
+      throw new Error(`Build import is too large (limit ${Math.round(POB_XML_MAX_BYTES / 1048576)} MB).`);
+    }
 
     let xmlText: string;
     let sourceUrl: string | undefined;
 
     const detectedPobbIn = parsePobbInUrl(trimmed);
     if (params.mode === 'pobbin' || detectedPobbIn) {
-      const fetched = await fetchPobbInShareCode(trimmed, this.fetcher);
+      const fetched = await fetchPobbInShareCode(trimmed, this.fetcher, this.localDb);
       sourceUrl = fetched.canonicalUrl;
       xmlText = fetched.shareCode.startsWith('<')
         ? fetched.shareCode
@@ -536,9 +652,8 @@ export class PobService {
       throw new Error('No PoB build found to calculate.');
     }
     await this.ensureEngineReady();
-    const xml = serializePobXml(rec.doc);
-    const summary = await this.engine.calculateBuild(xml);
-    this.localDb.updatePobBuildSummary(rec.doc.id, summary);
+    const summary = await this.engine.calculateBuild(rec.xmlText);
+    this.persistSummaryIfCurrent(rec.doc.id, rec.xmlText, summary);
     const builds = this.localDb.listPobBuilds();
     this.emitActiveBuildSnapshot(builds);
     return { buildId: rec.doc.id, summary };
@@ -572,10 +687,17 @@ export class PobService {
     return this.saveBuild(doc, { setActive: rec.isActive, recalculate: true });
   }
 
-  /** Updates passive tree allocations, planned queue, weapon-set nodes, or character metadata. */
+  /**
+   * Updates passive tree allocations, planned queue, weapon-set nodes, or character metadata.
+   *
+   * Prefer `edit` for interactive tree changes: it is applied to the build as currently persisted,
+   * so rapid consecutive edits compose instead of overwriting each other. The build is saved and the
+   * call returns immediately; its recalculation runs in the background (`summaryPending: true`).
+   */
   async updatePassives(params: {
     buildId?: string;
     specIndex?: number;
+    edit?: PobPassiveTreeEdit;
     allocatedNodes?: number[];
     plannedNodes?: number[];
     weaponSet1Nodes?: number[];
@@ -613,26 +735,37 @@ export class PobService {
             },
           ];
 
-    const targetIdx = Math.max(0, Math.min(specIdx, specs.length - 1));
+    const targetIdx = Math.max(0, Math.min(Number.isInteger(specIdx) ? specIdx : 0, specs.length - 1));
     const currentSpec = specs[targetIdx];
-    const nextNodes = params.allocatedNodes
-      ? Array.from(new Set(params.allocatedNodes.filter((n) => Number.isInteger(n) && n >= 0)))
-      : currentSpec.nodes;
+    const nextNodes =
+      params.allocatedNodes !== undefined ? sanitizePobNodeIds(params.allocatedNodes) : currentSpec.nodes;
     const allocatedSet = new Set(nextNodes);
-    const nextPlanned = params.plannedNodes
-      ? Array.from(new Set(params.plannedNodes.filter((n) => Number.isInteger(n) && n >= 0)))
-      : currentSpec.plannedNodes.filter((n) => !allocatedSet.has(n));
+    const nextPlanned =
+      params.plannedNodes !== undefined
+        ? sanitizePobNodeIds(params.plannedNodes)
+        : currentSpec.plannedNodes.filter((n) => !allocatedSet.has(n));
 
-    specs[targetIdx] = {
+    let nextSpec = {
       ...currentSpec,
       nodes: nextNodes,
       plannedNodes: nextPlanned,
-      weaponSet1Nodes: params.weaponSet1Nodes ?? currentSpec.weaponSet1Nodes,
-      weaponSet2Nodes: params.weaponSet2Nodes ?? currentSpec.weaponSet2Nodes,
+      weaponSet1Nodes:
+        params.weaponSet1Nodes !== undefined
+          ? sanitizePobNodeIds(params.weaponSet1Nodes)
+          : currentSpec.weaponSet1Nodes,
+      weaponSet2Nodes:
+        params.weaponSet2Nodes !== undefined
+          ? sanitizePobNodeIds(params.weaponSet2Nodes)
+          : currentSpec.weaponSet2Nodes,
       attributeChoices: params.attributeChoices ?? currentSpec.attributeChoices,
       classId: params.classId ?? currentSpec.classId,
       ascendClassId: params.ascendClassId ?? currentSpec.ascendClassId,
     };
+    const edit = params.edit !== undefined ? sanitizePobPassiveTreeEdit(params.edit) : null;
+    if (edit) {
+      nextSpec = applyPobPassiveTreeEdit(nextSpec, edit);
+    }
+    specs[targetIdx] = nextSpec;
 
     const nextDoc: PobBuildDocument = {
       ...rec.doc,
@@ -643,7 +776,7 @@ export class PobService {
       treeSpecs: specs,
     };
 
-    return this.saveBuild(nextDoc, { setActive: rec.isActive, recalculate: true });
+    return this.saveBuild(nextDoc, { setActive: rec.isActive, recalculate: 'background' });
   }
 
   /**
@@ -654,6 +787,8 @@ export class PobService {
     buildId?: string;
     rawItemText: string;
     slot?: string;
+    /** Latest-wins key: a newer request with the same key replaces this one while still queued. */
+    supersedeKey?: string;
   }): Promise<PobItemDeltaResult | null> {
     const rec = params.buildId
       ? this.localDb.getPobBuild(params.buildId)
@@ -665,17 +800,19 @@ export class PobService {
 
     const candidateSlots = params.slot ? [params.slot] : prepared.candidateSlots;
     await this.ensureEngineReady();
-    const buildXml = serializePobXml(rec.doc);
 
-    const { comparisons, bestSlot } = await this.engine.evaluateItemDelta({
-      buildXml,
-      pobItemText: prepared.pobItemText,
-      candidateSlots,
-      itemName: prepared.parsed.name,
-      itemBaseType: prepared.parsed.baseType,
-      itemRarity: prepared.parsed.rarity,
-      itemClass: prepared.parsed.itemClass,
-    });
+    const { comparisons, bestSlot } = await this.engine.evaluateItemDelta(
+      {
+        buildXml: rec.xmlText,
+        pobItemText: prepared.pobItemText,
+        candidateSlots,
+        itemName: prepared.parsed.name,
+        itemBaseType: prepared.parsed.baseType,
+        itemRarity: prepared.parsed.rarity,
+        itemClass: prepared.parsed.itemClass,
+      },
+      params.supersedeKey ? { supersedeKey: params.supersedeKey } : undefined,
+    );
 
     if (comparisons.length === 0) return null;
 
@@ -695,7 +832,12 @@ export class PobService {
     };
   }
 
-  /** Evaluates the exact stat delta of allocating or refunding passive tree node(s) on a build. */
+  /**
+   * Evaluates the exact stat delta of allocating or refunding passive tree node(s) on a build.
+   *
+   * These are hover previews: requests are coalesced latest-wins, so moving across the tree never
+   * queues a backlog of stale calculations (superseded calls reject with a `SUPERSEDED` engine error).
+   */
   async evaluateNodeDelta(params: {
     buildId?: string;
     nodeId: number;
@@ -710,13 +852,16 @@ export class PobService {
       throw new Error('No active PoB build found.');
     }
     await this.ensureEngineReady();
-    return this.engine.evaluateNodeDelta({
-      buildXml: serializePobXml(rec.doc),
-      nodeId: params.nodeId,
-      nodeName: params.nodeName,
-      action: params.action,
-      pathNodeIds: params.pathNodeIds,
-    });
+    return this.engine.evaluateNodeDelta(
+      {
+        buildXml: rec.xmlText,
+        nodeId: params.nodeId,
+        nodeName: params.nodeName,
+        action: params.action,
+        pathNodeIds: sanitizePobNodeIds(params.pathNodeIds),
+      },
+      { supersedeKey: NODE_DELTA_SUPERSEDE_KEY },
+    );
   }
 
   /**
@@ -724,7 +869,7 @@ export class PobService {
    * `api_cache` when available and exporting from the headless Lua worker on first miss.
    */
   async getTreeGraph(treeVersion?: string): Promise<PobTreeGraph> {
-    const active = this.updater.ensureActiveRuntimeInstalled();
+    const active = await this.updater.ensureActiveRuntimeInstalled();
     if (!active) {
       throw new Error('No PathOfBuilding-PoE2 runtime is installed.');
     }
@@ -755,6 +900,7 @@ export class PobService {
   dispose(): void {
     this.disposed = true;
     this.stopClipboardObserver();
+    this.recalcState.clear();
     this.engine.dispose();
   }
 
@@ -809,7 +955,10 @@ export class PobService {
   private async runClipboardDelta(rawText: string): Promise<void> {
     this.clipboardEvalInFlight = true;
     try {
-      const result = await this.evaluateItemDelta({ rawItemText: rawText });
+      const result = await this.evaluateItemDelta({
+        rawItemText: rawText,
+        supersedeKey: CLIPBOARD_DELTA_SUPERSEDE_KEY,
+      });
       if (result && !this.disposed && this.isPluginEnabled()) {
         this.callbacks.log?.('info', 'POB', 'clipboard:delta:computed', {
           itemClass: result.itemClass,

@@ -8,6 +8,7 @@ import {
   findShortestPathToNode,
   searchTreeNodes,
   type PobNodeDeltaResult,
+  type PobPassiveTreeEdit,
   type PobTreeGraph,
   type PobTreeNode,
 } from '@poetoolkit/core';
@@ -38,10 +39,12 @@ export interface PassiveTreeCanvasProps {
   weaponSetMode?: 'main' | 'set1' | 'set2';
   /** When set (with monotonic key), smoothly centers the camera on this node ID. */
   focusTarget?: { nodeId: number; nonce: number } | null;
-  /** Called when the user left-clicks to allocate/refund nodes. */
-  onChangeAllocated?: (nextAllocated: number[], nextWeaponSet1?: number[], nextWeaponSet2?: number[]) => void;
-  /** Called when the user Shift+Clicks (or right-clicks) to toggle a node in the planned queue. */
-  onChangePlanned?: (nextPlanned: number[]) => void;
+  /**
+   * Called with an incremental edit when the user left-clicks to allocate/refund nodes or
+   * Shift+Clicks (or right-clicks) to toggle a node in the planned queue. Edits (not whole node
+   * lists) are sent so rapid clicks compose instead of overwriting each other.
+   */
+  onEditTree?: (edit: PobPassiveTreeEdit) => void;
   /** Optional copy callback for copying hovered node names for PoE 2's Ctrl+F search. */
   onCopyNodeName?: (name: string) => void;
   /** Extra CSS classes on the container. */
@@ -94,8 +97,7 @@ export function PassiveTreeCanvas({
   searchQuery = '',
   weaponSetMode = 'main',
   focusTarget,
-  onChangeAllocated,
-  onChangePlanned,
+  onEditTree,
   onCopyNodeName,
   className,
 }: PassiveTreeCanvasProps) {
@@ -580,9 +582,9 @@ export function PassiveTreeCanvas({
   };
 
   const applyPlannedToggle = (node: PobTreeNode) => {
-    if (!onChangePlanned || allocatedSet.has(node.id)) return;
+    if (!onEditTree || allocatedSet.has(node.id)) return;
     if (plannedIndexMap.has(node.id)) {
-      onChangePlanned(plannedNodes.filter((id) => id !== node.id));
+      onEditTree({ unplan: [node.id] });
       return;
     }
     const existingSeed = new Set<number>([...allocatedNodes, ...plannedNodes]);
@@ -591,13 +593,7 @@ export function PassiveTreeCanvas({
         ? findShortestPathToNode(index, existingSeed, node.id)
         : [node.id];
     const additions = path.length > 0 ? path : [node.id];
-    const nextPlanned = [...plannedNodes];
-    for (const id of additions) {
-      if (!allocatedSet.has(id) && !nextPlanned.includes(id)) {
-        nextPlanned.push(id);
-      }
-    }
-    onChangePlanned(nextPlanned);
+    onEditTree({ plan: additions.filter((id) => !allocatedSet.has(id)) });
   };
 
   const handleMouseUp = (ev: React.MouseEvent<HTMLCanvasElement>) => {
@@ -610,26 +606,15 @@ export function PassiveTreeCanvas({
       return;
     }
 
-    if (!onChangeAllocated || hoverPreview.pathNodeIds.length === 0) return;
+    if (!onEditTree || hoverPreview.pathNodeIds.length === 0) return;
 
     if (hoverPreview.action === 'refund') {
-      const removedSet = new Set(hoverPreview.pathNodeIds);
-      const nextAllocated = allocatedNodes.filter((id) => !removedSet.has(id));
-      const nextSet1 = weaponSet1Nodes.filter((id) => !removedSet.has(id));
-      const nextSet2 = weaponSet2Nodes.filter((id) => !removedSet.has(id));
-      onChangeAllocated(nextAllocated, nextSet1, nextSet2);
+      onEditTree({ refund: hoverPreview.pathNodeIds });
     } else {
-      const nextAllocated = Array.from(new Set([...allocatedNodes, ...hoverPreview.pathNodeIds]));
-      let nextSet1 = weaponSet1Nodes;
-      let nextSet2 = weaponSet2Nodes;
-      if (weaponSetMode === 'set1') {
-        nextSet1 = Array.from(new Set([...weaponSet1Nodes, ...hoverPreview.pathNodeIds]));
-        nextSet2 = weaponSet2Nodes.filter((id) => !hoverPreview.pathSet.has(id));
-      } else if (weaponSetMode === 'set2') {
-        nextSet2 = Array.from(new Set([...weaponSet2Nodes, ...hoverPreview.pathNodeIds]));
-        nextSet1 = weaponSet1Nodes.filter((id) => !hoverPreview.pathSet.has(id));
-      }
-      onChangeAllocated(nextAllocated, nextSet1, nextSet2);
+      onEditTree({
+        allocate: hoverPreview.pathNodeIds,
+        ...(weaponSetMode === 'set1' || weaponSetMode === 'set2' ? { weaponSet: weaponSetMode } : {}),
+      });
     }
   };
 

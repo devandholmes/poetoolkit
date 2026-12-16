@@ -39,7 +39,7 @@ export function PassiveTreeOverlay() {
     setPobTreeOverlayOpen,
     pobLoadTreeGraph,
     pobSelectBuild,
-    pobUpdatePassives,
+    pobEditPassiveTree,
     updatePluginConfig,
     dismissOverlayToGame,
     showToast,
@@ -296,25 +296,8 @@ export function PassiveTreeOverlay() {
             weaponSetMode={weaponSetMode}
             focusTarget={focusTarget}
             onCopyNodeName={(name) => void handleCopyNodeName(name)}
-            onChangeAllocated={
-              pobActiveBuild
-                ? (nextAlloc, nextS1, nextS2) =>
-                    void pobUpdatePassives({
-                      buildId: pobActiveBuild.id,
-                      allocatedNodes: nextAlloc,
-                      weaponSet1Nodes: nextS1,
-                      weaponSet2Nodes: nextS2,
-                    })
-                : undefined
-            }
-            onChangePlanned={
-              pobActiveBuild
-                ? (nextPlanned) =>
-                    void pobUpdatePassives({
-                      buildId: pobActiveBuild.id,
-                      plannedNodes: nextPlanned,
-                    })
-                : undefined
+            onEditTree={
+              pobActiveBuild ? (edit) => void pobEditPassiveTree(pobActiveBuild.id, edit) : undefined
             }
           />
         )}

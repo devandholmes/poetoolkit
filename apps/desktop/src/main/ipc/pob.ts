@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import { clipboard, dialog } from 'electron';
 import {
   POB_PLUGIN,
+  POB_XML_MAX_BYTES,
   prepareClipboardItemForPob,
   type PobBuildDocument,
 } from '@poetoolkit/core';
@@ -187,7 +188,11 @@ export function registerPobHandlers(ctx: MainContext): void {
 
     if (result.canceled || result.filePaths.length === 0) return null;
     const filePath = result.filePaths[0];
-    const xmlText = fs.readFileSync(filePath, 'utf8');
+    const { size } = await fs.promises.stat(filePath);
+    if (size > POB_XML_MAX_BYTES) {
+      throw new Error(`Build file is too large (limit ${Math.round(POB_XML_MAX_BYTES / 1048576)} MB).`);
+    }
+    const xmlText = await fs.promises.readFile(filePath, 'utf8');
     const baseName = filePath.split(/[\\/]/).pop()?.replace(/\.xml$/i, '') || undefined;
     return pob.importBuild({ mode: 'xml', input: xmlText, name: baseName, activate: true });
   });
@@ -234,7 +239,7 @@ export function registerPobHandlers(ctx: MainContext): void {
         return { ok: false, cancelled: true };
       }
       const exported = await pob.exportBuild({ buildId: rec.doc.id, format: 'xml' });
-      fs.writeFileSync(saveRes.filePath, exported.payload, 'utf8');
+      await fs.promises.writeFile(saveRes.filePath, exported.payload, 'utf8');
       return { ok: true, filePath: saveRes.filePath };
     },
     (buildId) => ({ buildId }),
@@ -349,12 +354,32 @@ export function registerPobHandlers(ctx: MainContext): void {
       if (!params || typeof params !== 'object') {
         throw new Error('Invalid passive tree update payload.');
       }
+      const arrayFields = ['allocatedNodes', 'plannedNodes', 'weaponSet1Nodes', 'weaponSet2Nodes'] as const;
+      for (const field of arrayFields) {
+        if (params[field] !== undefined && !Array.isArray(params[field])) {
+          throw new Error(`Invalid passive tree update payload: ${field} must be an array.`);
+        }
+      }
+      if (params.edit !== undefined && (typeof params.edit !== 'object' || params.edit === null)) {
+        throw new Error('Invalid passive tree update payload: edit must be an object.');
+      }
+      if (params.level !== undefined && (!Number.isInteger(params.level) || params.level < 1 || params.level > 100)) {
+        throw new Error('Invalid passive tree update payload: level must be an integer from 1 to 100.');
+      }
       return pob.updatePassives(params);
     },
     (params) => ({
       buildId: params?.buildId ?? 'active',
       allocatedCount: params?.allocatedNodes?.length,
       plannedCount: params?.plannedNodes?.length,
+      edit: params?.edit
+        ? {
+            allocate: params.edit.allocate?.length ?? 0,
+            refund: params.edit.refund?.length ?? 0,
+            plan: params.edit.plan?.length ?? 0,
+            unplan: params.edit.unplan?.length ?? 0,
+          }
+        : undefined,
     }),
   );
 
@@ -365,7 +390,13 @@ export function registerPobHandlers(ctx: MainContext): void {
       if (!params || typeof params !== 'object' || typeof params.rawItemText !== 'string') {
         return null;
       }
-      return pob.evaluateItemDelta(params);
+      return pob.evaluateItemDelta({
+        buildId: typeof params.buildId === 'string' ? params.buildId : undefined,
+        rawItemText: params.rawItemText,
+        slot: typeof params.slot === 'string' ? params.slot : undefined,
+        // Renderer-initiated comparisons (e.g. the price-check strip) are latest-wins.
+        supersedeKey: 'item-delta:ipc',
+      });
     },
     (params) => ({ buildId: params?.buildId ?? 'active', slot: params?.slot ?? 'auto' }),
   );
@@ -386,12 +417,19 @@ export function registerPobHandlers(ctx: MainContext): void {
       if (
         !params ||
         typeof params !== 'object' ||
-        typeof params.nodeId !== 'number' ||
-        !Array.isArray(params.pathNodeIds)
+        !Number.isInteger(params.nodeId) ||
+        !Array.isArray(params.pathNodeIds) ||
+        (params.action !== 'allocate' && params.action !== 'refund')
       ) {
         throw new Error('Invalid passive node delta request.');
       }
-      return pob.evaluateNodeDelta(params);
+      return pob.evaluateNodeDelta({
+        buildId: typeof params.buildId === 'string' ? params.buildId : undefined,
+        nodeId: params.nodeId,
+        nodeName: typeof params.nodeName === 'string' ? params.nodeName.slice(0, 200) : '',
+        action: params.action,
+        pathNodeIds: params.pathNodeIds,
+      });
     },
     (params) => ({ nodeId: params?.nodeId, action: params?.action, count: params?.pathNodeIds?.length ?? 0 }),
   );

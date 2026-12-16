@@ -1,19 +1,62 @@
 /**
- * Zero-dependency ZIP archive extractor for upstream `PathOfBuilding-PoE2` GitHub zipballs
- * and the bundled offline fallback archive (`resources/pob-fallback.zip`).
+ * Zero-dependency, fully asynchronous ZIP extractor for upstream `PathOfBuilding-PoE2` GitHub
+ * zipballs and the bundled offline fallback archive (`resources/pob-fallback.zip`).
  *
- * Strictly prevents zip-slip path traversal and strips binary executables, DLLs, art textures,
- * and duplicate JSON files, retaining only upstream Lua modules, `TreeData/*.lua`, `runtime/lua/`,
- * `manifest.xml`, `LICENSE.md`, and `metadata.json`.
+ * - Reads the archive with positional file reads (never the whole archive in memory) and inflates
+ *   on the libuv thread pool, so the Electron Main thread stays responsive.
+ * - Blocks zip-slip traversal, encrypted entries, and decompression bombs (per-entry and total
+ *   uncompressed caps enforced while inflating), and verifies every entry's CRC-32.
+ * - Keeps only the headless runtime file set ({@link isAllowedPobRuntimePath}).
+ * - Verifies extracted files against the upstream `manifest.xml` SHA-1s, using the same rule as
+ *   upstream PoB's own updater (`sha1(content)` or `sha1(content with LF → CRLF)`).
  *
  * @module
  */
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import zlib from 'node:zlib';
+import {
+  isAllowedPobRuntimePath,
+  normalizePobVersion,
+  parsePobUpstreamManifest,
+} from '@poetoolkit/core';
 
-/** Summary returned by {@link extractPobRuntimeZip}. */
+export { isAllowedPobRuntimePath };
+
+const inflateRawAsync = promisify(zlib.inflateRaw);
+
+/** Size limits enforced while extracting an archive. */
+export interface PobZipLimits {
+  /** Maximum uncompressed size of one extracted entry. */
+  maxEntryBytes: number;
+  /** Maximum total uncompressed size of all extracted entries. */
+  maxTotalBytes: number;
+  /** Maximum number of central-directory entries scanned. */
+  maxEntries: number;
+}
+
+/** Default limits: generous for real PoB releases (~50 MB extracted), fatal for bombs. */
+export const DEFAULT_POB_ZIP_LIMITS: PobZipLimits = {
+  maxEntryBytes: 64 * 1024 * 1024,
+  maxTotalBytes: 512 * 1024 * 1024,
+  maxEntries: 200_000,
+};
+
+/** Outcome of checking extracted files against the upstream `manifest.xml`. */
+export interface PobManifestVerification {
+  /** `<Version number>` from the archive's `manifest.xml`, or `null` when absent. */
+  manifestVersion: string | null;
+  /** Number of extracted files whose SHA-1 matched the manifest. */
+  verifiedFiles: number;
+  /** Runtime files the manifest lists that the archive did not contain. */
+  missingFiles: string[];
+  /** Extracted files whose content did not match the manifest SHA-1. */
+  mismatchedFiles: string[];
+}
+
+/** Summary returned by {@link extractPobRuntimeZipFile}. */
 export interface ExtractedPobRuntimeSummary {
   /** Number of extracted files. */
   fileCount: number;
@@ -23,142 +66,292 @@ export interface ExtractedPobRuntimeSummary {
   latestTreeVersion: string;
   /** All tree versions present in `src/TreeData/`. */
   treeVersions: string[];
+  /** Short upstream commit SHA parsed from a GitHub zipball root folder, when stripped. */
+  commitSha?: string;
+  /** Upstream `manifest.xml` verification result (absent when the archive has no manifest). */
+  manifestCheck?: PobManifestVerification;
+  /** Total uncompressed bytes written. */
+  totalBytes: number;
 }
 
-const ALLOWED_EXTENSIONS = new Set(['.lua', '.json', '.xml', '.md', '.txt']);
+/** Options for {@link extractPobRuntimeZipFile}. */
+export interface ExtractPobRuntimeOptions {
+  /** Strip the single GitHub zipball root folder (`Owner-Repo-<sha>/`). */
+  stripTopLevelDir?: boolean;
+  /** Size limits (defaults to {@link DEFAULT_POB_ZIP_LIMITS}). */
+  limits?: Partial<PobZipLimits>;
+  /**
+   * When set, the archive's `manifest.xml` must exist, report this version, and match every
+   * extracted file; otherwise extraction throws.
+   */
+  requireManifestVersion?: string;
+}
 
-/**
- * Returns `true` when `relPath` belongs to the safe upstream PoB-PoE2 Lua/TreeData runtime set.
- */
-export function isAllowedPobRuntimePath(relPath: string): boolean {
-  const normalized = relPath.replace(/\\/g, '/').replace(/^\/+/, '');
-  if (!normalized || normalized.includes('..') || normalized.startsWith('/')) return false;
-  if (/^[A-Za-z]:/.test(normalized)) return false;
+interface ZipReader {
+  size: number;
+  read(offset: number, length: number): Promise<Buffer>;
+}
 
-  const lower = normalized.toLowerCase();
-  const ext = path.extname(lower);
-  if (!ALLOWED_EXTENSIONS.has(ext)) return false;
+interface CentralEntry {
+  rawName: string;
+  relPath: string;
+  method: number;
+  crc32: number;
+  compressedSize: number;
+  uncompressedSize: number;
+  localHeaderOffset: number;
+}
 
-  if (lower === 'manifest.xml' || lower === 'license.md' || lower === 'license' || lower === 'metadata.json') {
-    return true;
+function bufferReader(buf: Buffer): ZipReader {
+  return {
+    size: buf.length,
+    read: async (offset, length) => buf.subarray(offset, Math.min(buf.length, offset + length)),
+  };
+}
+
+async function readExact(handle: fs.promises.FileHandle, offset: number, length: number): Promise<Buffer> {
+  const out = Buffer.alloc(length);
+  let done = 0;
+  while (done < length) {
+    const { bytesRead } = await handle.read(out, done, length - done, offset + done);
+    if (bytesRead === 0) break;
+    done += bytesRead;
   }
-  if (/^src\/[^/]+\.lua$/.test(lower)) return true;
-  if (lower.startsWith('src/modules/')) return true;
-  if (lower.startsWith('src/classes/')) return true;
-  if (lower.startsWith('src/data/')) return true;
-  if (lower.startsWith('src/treedata/')) return ext === '.lua';
-  if (lower.startsWith('runtime/lua/')) return true;
-
-  return false;
+  return done === length ? out : out.subarray(0, done);
 }
 
-/**
- * Extracts a ZIP buffer safely into `destDir`, optionally stripping a single GitHub top-level
- * prefix directory (e.g. `PathOfBuildingCommunity-PathOfBuilding-PoE2-abc123/`).
- *
- * @param zipBuffer - Raw `.zip` bytes.
- * @param destDir - Destination directory (created if missing).
- * @param options - Whether to strip the leading GitHub zipball root folder.
- * @returns Manifest hash and discovered tree versions.
- * @throws `Error` on malformed ZIP structures or blocked path-traversal entries.
- */
-export function extractPobRuntimeZip(
-  zipBuffer: Buffer,
-  destDir: string,
-  options?: { stripTopLevelDir?: boolean },
-): ExtractedPobRuntimeSummary {
-  const stripTop = options?.stripTopLevelDir ?? false;
+/** CRC-32 (IEEE) of `data`, matching the ZIP central directory field. */
+export function zipCrc32(data: Uint8Array): number {
+  return zlib.crc32(data) >>> 0;
+}
 
-  let eocdOffset = -1;
-  const minOffset = Math.max(0, zipBuffer.length - 65557);
-  for (let i = zipBuffer.length - 22; i >= minOffset; i--) {
-    if (zipBuffer.readUInt32LE(i) === 0x06054b50) {
-      eocdOffset = i;
+function sha1Hex(data: Uint8Array): string {
+  return crypto.createHash('sha1').update(data).digest('hex');
+}
+
+/** Returns `true` when `content` matches an upstream manifest SHA-1 (raw or LF → CRLF). */
+export function matchesUpstreamSha1(content: Buffer, expectedSha1: string): boolean {
+  if (sha1Hex(content) === expectedSha1) return true;
+  if (!content.includes(10)) return false;
+  const crlf = Buffer.from(content.toString('latin1').replace(/\r?\n/g, '\r\n'), 'latin1');
+  return sha1Hex(crlf) === expectedSha1;
+}
+
+async function readCentralDirectory(
+  reader: ZipReader,
+  stripTop: boolean,
+  limits: PobZipLimits,
+): Promise<{ entries: CentralEntry[]; commitSha?: string }> {
+  if (reader.size < 22) {
+    throw new Error('Invalid PoB ZIP archive: file is too small.');
+  }
+  const tailLength = Math.min(reader.size, 65557);
+  const tail = await reader.read(reader.size - tailLength, tailLength);
+  let eocd = -1;
+  for (let i = tail.length - 22; i >= 0; i--) {
+    if (tail.readUInt32LE(i) === 0x06054b50) {
+      eocd = i;
       break;
     }
   }
-  if (eocdOffset < 0) {
+  if (eocd < 0) {
     throw new Error('Invalid PoB ZIP archive: End of Central Directory record not found.');
   }
+  const totalEntries = tail.readUInt16LE(eocd + 10);
+  const cdSize = tail.readUInt32LE(eocd + 12);
+  const cdOffset = tail.readUInt32LE(eocd + 16);
+  if (totalEntries === 0xffff || cdOffset === 0xffffffff || cdSize === 0xffffffff) {
+    throw new Error('Unsupported PoB ZIP archive: ZIP64 archives are not supported.');
+  }
+  if (totalEntries > limits.maxEntries) {
+    throw new Error(`PoB ZIP archive has too many entries (${totalEntries}).`);
+  }
+  if (cdOffset + cdSize > reader.size) {
+    throw new Error('Invalid PoB ZIP archive: central directory lies outside the file.');
+  }
+  const cd = await reader.read(cdOffset, cdSize);
 
-  const totalEntries = zipBuffer.readUInt16LE(eocdOffset + 10);
-  const cdOffset = zipBuffer.readUInt32LE(eocdOffset + 16);
-  const resolvedRoot = path.resolve(destDir);
-  fs.mkdirSync(resolvedRoot, { recursive: true });
-
-  const fileHashes: Array<{ relPath: string; sha256: string }> = [];
-  const treeVersionsSet = new Set<string>();
-  let latestFromGameVersions: string | null = null;
-
-  let cursor = cdOffset;
+  const entries: CentralEntry[] = [];
+  let commitSha: string | undefined;
+  let cursor = 0;
   for (let idx = 0; idx < totalEntries; idx++) {
-    if (cursor + 46 > zipBuffer.length || zipBuffer.readUInt32LE(cursor) !== 0x02014b50) {
-      throw new Error(`Invalid ZIP central directory entry at offset ${cursor}.`);
+    if (cursor + 46 > cd.length || cd.readUInt32LE(cursor) !== 0x02014b50) {
+      throw new Error(`Invalid ZIP central directory entry at offset ${cdOffset + cursor}.`);
     }
-    const method = zipBuffer.readUInt16LE(cursor + 10);
-    const compressedSize = zipBuffer.readUInt32LE(cursor + 20);
-    const nameLen = zipBuffer.readUInt16LE(cursor + 28);
-    const extraLen = zipBuffer.readUInt16LE(cursor + 30);
-    const commentLen = zipBuffer.readUInt16LE(cursor + 32);
-    const localHeaderOffset = zipBuffer.readUInt32LE(cursor + 42);
-
-    const rawName = zipBuffer.subarray(cursor + 46, cursor + 46 + nameLen).toString('utf8');
+    const flags = cd.readUInt16LE(cursor + 8);
+    const method = cd.readUInt16LE(cursor + 10);
+    const crc32 = cd.readUInt32LE(cursor + 16);
+    const compressedSize = cd.readUInt32LE(cursor + 20);
+    const uncompressedSize = cd.readUInt32LE(cursor + 24);
+    const nameLen = cd.readUInt16LE(cursor + 28);
+    const extraLen = cd.readUInt16LE(cursor + 30);
+    const commentLen = cd.readUInt16LE(cursor + 32);
+    const localHeaderOffset = cd.readUInt32LE(cursor + 42);
+    const rawName = cd.subarray(cursor + 46, cursor + 46 + nameLen).toString('utf8');
     cursor += 46 + nameLen + extraLen + commentLen;
 
-    if (rawName.endsWith('/')) continue;
-
-    // Reject raw traversal before stripping
     const normalizedRaw = rawName.replace(/\\/g, '/');
-    if (normalizedRaw.includes('..') || normalizedRaw.startsWith('/') || /^[A-Za-z]:/.test(normalizedRaw)) {
+    if (normalizedRaw.split('/').includes('..') || normalizedRaw.startsWith('/') || /^[A-Za-z]:/.test(normalizedRaw)) {
       throw new Error(`Blocked unsafe ZIP entry path: "${rawName}".`);
     }
 
     let relPath = normalizedRaw;
     if (stripTop) {
       const slash = relPath.indexOf('/');
-      relPath = slash >= 0 ? relPath.slice(slash + 1) : relPath;
-    }
-
-    if (!isAllowedPobRuntimePath(relPath)) continue;
-
-    if (localHeaderOffset + 30 > zipBuffer.length || zipBuffer.readUInt32LE(localHeaderOffset) !== 0x04034b50) {
-      throw new Error(`Invalid ZIP local header for "${rawName}".`);
-    }
-    const localNameLen = zipBuffer.readUInt16LE(localHeaderOffset + 26);
-    const localExtraLen = zipBuffer.readUInt16LE(localHeaderOffset + 28);
-    const dataStart = localHeaderOffset + 30 + localNameLen + localExtraLen;
-    const compressedSlice = zipBuffer.subarray(dataStart, dataStart + compressedSize);
-
-    let content: Buffer;
-    if (method === 0) {
-      content = Buffer.from(compressedSlice);
-    } else if (method === 8) {
-      content = zlib.inflateRawSync(compressedSlice);
-    } else {
-      throw new Error(`Unsupported ZIP compression method ${method} for "${rawName}".`);
-    }
-
-    const targetPath = path.resolve(resolvedRoot, relPath);
-    if (!targetPath.startsWith(`${resolvedRoot}${path.sep}`)) {
-      throw new Error(`Blocked path traversal outside runtime directory: "${relPath}".`);
-    }
-
-    fs.mkdirSync(path.dirname(targetPath), { recursive: true });
-    fs.writeFileSync(targetPath, content);
-
-    const sha256 = crypto.createHash('sha256').update(content).digest('hex');
-    fileHashes.push({ relPath, sha256 });
-
-    if (relPath.toLowerCase() === 'src/gameversions.lua') {
-      const text = content.toString('utf8');
-      const m = text.match(/treeVersionList\s*=\s*\{([^}]+)\}/);
-      if (m) {
-        const list = [...m[1].matchAll(/["']([^"']+)["']/g)].map((x) => x[1]);
-        if (list.length > 0) latestFromGameVersions = list[list.length - 1];
+      if (slash >= 0) {
+        if (!commitSha) {
+          // GitHub zipball roots look like `Owner-Repo-<short sha>/`.
+          const root = relPath.slice(0, slash);
+          const m = root.match(/-([0-9a-f]{7,40})$/i);
+          if (m) commitSha = m[1].toLowerCase();
+        }
+        relPath = relPath.slice(slash + 1);
       }
     }
-    const treeMatch = relPath.match(/^src\/TreeData\/(\d+_\d+)\//i);
-    if (treeMatch) treeVersionsSet.add(treeMatch[1]);
+    if (normalizedRaw.endsWith('/') || !isAllowedPobRuntimePath(relPath)) continue;
+    if (flags & 0x1) {
+      throw new Error(`Encrypted ZIP entries are not supported ("${rawName}").`);
+    }
+    if (method !== 0 && method !== 8) {
+      throw new Error(`Unsupported ZIP compression method ${method} for "${rawName}".`);
+    }
+    if (uncompressedSize > limits.maxEntryBytes) {
+      throw new Error(`ZIP entry "${rawName}" is too large (${uncompressedSize} bytes).`);
+    }
+    entries.push({ rawName, relPath, method, crc32, compressedSize, uncompressedSize, localHeaderOffset });
+  }
+  return { entries, commitSha };
+}
+
+async function readEntry(reader: ZipReader, entry: CentralEntry): Promise<Buffer> {
+  const header = await reader.read(entry.localHeaderOffset, 30);
+  if (header.length < 30 || header.readUInt32LE(0) !== 0x04034b50) {
+    throw new Error(`Invalid ZIP local header for "${entry.rawName}".`);
+  }
+  const dataStart = entry.localHeaderOffset + 30 + header.readUInt16LE(26) + header.readUInt16LE(28);
+  if (dataStart + entry.compressedSize > reader.size) {
+    throw new Error(`Truncated ZIP entry "${entry.rawName}".`);
+  }
+  const compressed = await reader.read(dataStart, entry.compressedSize);
+  let content: Buffer;
+  if (entry.method === 0) {
+    content = Buffer.from(compressed);
+  } else {
+    try {
+      // maxOutputLength stops a lying central directory from expanding past the declared size.
+      content = await inflateRawAsync(compressed, { maxOutputLength: Math.max(1, entry.uncompressedSize) });
+    } catch (err) {
+      throw new Error(
+        `Failed to inflate ZIP entry "${entry.rawName}": ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+  if (content.length !== entry.uncompressedSize) {
+    throw new Error(`ZIP entry "${entry.rawName}" size mismatch.`);
+  }
+  if (zipCrc32(content) !== entry.crc32) {
+    throw new Error(`ZIP entry "${entry.rawName}" failed CRC-32 verification.`);
+  }
+  return content;
+}
+
+function parseTreeVersions(relPath: string, content: Buffer, acc: { tree: Set<string>; latest: string | null }): void {
+  if (relPath.toLowerCase() === 'src/gameversions.lua') {
+    const m = content.toString('utf8').match(/treeVersionList\s*=\s*\{([^}]+)\}/);
+    if (m) {
+      const list = [...m[1].matchAll(/["']([^"']+)["']/g)].map((x) => x[1]);
+      if (list.length > 0) acc.latest = list[list.length - 1];
+    }
+  }
+  const treeMatch = relPath.match(/^src\/TreeData\/(\d+_\d+)\//i);
+  if (treeMatch) acc.tree.add(treeMatch[1]);
+}
+
+async function extractFromReader(
+  reader: ZipReader,
+  destDir: string,
+  options: ExtractPobRuntimeOptions,
+): Promise<ExtractedPobRuntimeSummary> {
+  const limits: PobZipLimits = { ...DEFAULT_POB_ZIP_LIMITS, ...options.limits };
+  const { entries, commitSha } = await readCentralDirectory(reader, options.stripTopLevelDir ?? false, limits);
+  const declaredTotal = entries.reduce((sum, e) => sum + e.uncompressedSize, 0);
+  if (declaredTotal > limits.maxTotalBytes) {
+    throw new Error(`PoB ZIP archive expands to ${declaredTotal} bytes (limit ${limits.maxTotalBytes}).`);
+  }
+
+  const resolvedRoot = path.resolve(destDir);
+  await fs.promises.mkdir(resolvedRoot, { recursive: true });
+
+  // Read manifest.xml first so every other file can be verified as it is written.
+  const manifestEntry = entries.find((e) => e.relPath.toLowerCase() === 'manifest.xml');
+  let manifest: ReturnType<typeof parsePobUpstreamManifest> | null = null;
+  if (manifestEntry) {
+    manifest = parsePobUpstreamManifest((await readEntry(reader, manifestEntry)).toString('utf8'));
+  }
+  if (options.requireManifestVersion !== undefined) {
+    if (!manifest) throw new Error('Upstream archive is missing manifest.xml.');
+    if (
+      !manifest.version ||
+      normalizePobVersion(manifest.version) !== normalizePobVersion(options.requireManifestVersion)
+    ) {
+      throw new Error(
+        `Upstream manifest.xml version "${manifest.version ?? 'none'}" does not match release "${options.requireManifestVersion}".`,
+      );
+    }
+  }
+  const expectedSha1 = new Map((manifest?.files ?? []).map((f) => [f.relPath, f.sha1]));
+
+  const fileHashes: Array<{ relPath: string; sha256: string }> = [];
+  const treeAcc = { tree: new Set<string>(), latest: null as string | null };
+  const mismatched: string[] = [];
+  const extracted = new Set<string>();
+  let verified = 0;
+  let totalBytes = 0;
+
+  for (const entry of entries) {
+    const targetPath = path.resolve(resolvedRoot, entry.relPath);
+    if (!targetPath.startsWith(`${resolvedRoot}${path.sep}`)) {
+      throw new Error(`Blocked path traversal outside runtime directory: "${entry.relPath}".`);
+    }
+    const content = await readEntry(reader, entry);
+    totalBytes += content.length;
+    if (totalBytes > limits.maxTotalBytes) {
+      throw new Error(`PoB ZIP archive exceeds ${limits.maxTotalBytes} extracted bytes.`);
+    }
+    const expected = expectedSha1.get(entry.relPath);
+    if (expected) {
+      if (matchesUpstreamSha1(content, expected)) verified++;
+      else mismatched.push(entry.relPath);
+    }
+    await fs.promises.mkdir(path.dirname(targetPath), { recursive: true });
+    await fs.promises.writeFile(targetPath, content);
+    extracted.add(entry.relPath);
+    fileHashes.push({
+      relPath: entry.relPath,
+      sha256: crypto.createHash('sha256').update(content).digest('hex'),
+    });
+    parseTreeVersions(entry.relPath, content, treeAcc);
+  }
+
+  let manifestCheck: PobManifestVerification | undefined;
+  if (manifest) {
+    const missingFiles = manifest.files
+      .filter((f) => isAllowedPobRuntimePath(f.relPath) && !extracted.has(f.relPath))
+      .map((f) => f.relPath);
+    manifestCheck = {
+      manifestVersion: manifest.version,
+      verifiedFiles: verified,
+      missingFiles,
+      mismatchedFiles: mismatched,
+    };
+    if (options.requireManifestVersion !== undefined && (missingFiles.length > 0 || mismatched.length > 0)) {
+      const sample = [...mismatched.map((f) => `mismatch ${f}`), ...missingFiles.map((f) => `missing ${f}`)]
+        .slice(0, 5)
+        .join(', ');
+      throw new Error(
+        `Upstream manifest.xml verification failed (${mismatched.length} mismatched, ${missingFiles.length} missing): ${sample}`,
+      );
+    }
   }
 
   fileHashes.sort((a, b) => a.relPath.localeCompare(b.relPath));
@@ -166,12 +359,75 @@ export function extractPobRuntimeZip(
   for (const f of fileHashes) {
     manifestHasher.update(`${f.relPath}:${f.sha256}\n`);
   }
-
-  const treeVersions = [...treeVersionsSet].sort();
+  const treeVersions = [...treeAcc.tree].sort();
   return {
     fileCount: fileHashes.length,
     manifestSha256: manifestHasher.digest('hex'),
-    latestTreeVersion: latestFromGameVersions ?? treeVersions[treeVersions.length - 1] ?? '1_0',
+    latestTreeVersion: treeAcc.latest ?? treeVersions[treeVersions.length - 1] ?? '1_0',
     treeVersions,
+    commitSha,
+    manifestCheck,
+    totalBytes,
   };
+}
+
+/**
+ * Extracts a ZIP archive on disk into `destDir` without loading it fully into memory.
+ *
+ * @param zipPath - Archive path.
+ * @param destDir - Destination directory (created if missing).
+ * @param options - Root stripping, size limits, and required manifest version.
+ * @returns File-set hash, tree versions, commit SHA, and manifest verification.
+ * @throws `Error` on malformed or oversized archives, traversal, CRC or manifest mismatches.
+ */
+export async function extractPobRuntimeZipFile(
+  zipPath: string,
+  destDir: string,
+  options: ExtractPobRuntimeOptions = {},
+): Promise<ExtractedPobRuntimeSummary> {
+  const handle = await fs.promises.open(zipPath, 'r');
+  try {
+    const { size } = await handle.stat();
+    return await extractFromReader(
+      { size, read: (offset, length) => readExact(handle, offset, length) },
+      destDir,
+      options,
+    );
+  } finally {
+    await handle.close();
+  }
+}
+
+/**
+ * Extracts an in-memory ZIP archive into `destDir` (tests and small archives).
+ *
+ * @param zipBuffer - Raw `.zip` bytes.
+ * @param destDir - Destination directory (created if missing).
+ * @param options - Root stripping, size limits, and required manifest version.
+ * @returns File-set hash, tree versions, commit SHA, and manifest verification.
+ * @throws `Error` on malformed or oversized archives, traversal, CRC or manifest mismatches.
+ */
+export async function extractPobRuntimeZip(
+  zipBuffer: Buffer,
+  destDir: string,
+  options: ExtractPobRuntimeOptions = {},
+): Promise<ExtractedPobRuntimeSummary> {
+  return extractFromReader(bufferReader(zipBuffer), destDir, options);
+}
+
+/**
+ * Computes the SHA-256 of a file by streaming it (no full read into memory).
+ *
+ * @param filePath - File to hash.
+ * @returns Lower-case hex digest.
+ */
+export async function sha256File(filePath: string): Promise<string> {
+  const hash = crypto.createHash('sha256');
+  await new Promise<void>((resolve, reject) => {
+    const stream = fs.createReadStream(filePath);
+    stream.on('data', (chunk) => hash.update(chunk));
+    stream.on('error', reject);
+    stream.on('end', () => resolve());
+  });
+  return hash.digest('hex');
 }

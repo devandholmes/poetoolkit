@@ -39,8 +39,14 @@ export type PobAttributeChoice = 'str' | 'dex' | 'int';
 export interface PobZlibCodec {
   /** Compresses raw UTF-8 XML bytes with standard zlib deflate (`0x78` header). */
   deflate(data: Uint8Array): Uint8Array;
-  /** Decompresses standard zlib-deflated bytes back into raw UTF-8 XML bytes. */
-  inflate(data: Uint8Array): Uint8Array;
+  /**
+   * Decompresses standard zlib-deflated bytes back into raw UTF-8 XML bytes.
+   *
+   * @param data - Compressed bytes.
+   * @param maxOutputBytes - When set, implementations must throw instead of producing more than
+   *   this many bytes (decompression-bomb guard).
+   */
+  inflate(data: Uint8Array, maxOutputBytes?: number): Uint8Array;
 }
 
 /** Schema of a single item stored in a PoB build's `<Items>` pool. */
@@ -592,6 +598,10 @@ export interface PobRuntimeVersionRecord {
   isBundled: boolean;
   /** Epoch milliseconds when this runtime was installed/registered. */
   installedAtMs: number;
+  /** Short upstream commit SHA the release archive was built from, when known. */
+  commitSha?: string;
+  /** Number of extracted files verified against the upstream `manifest.xml` SHA-1s. */
+  manifestVerifiedFiles?: number;
 }
 
 /** Lifecycle stage of the upstream `PathOfBuilding-PoE2` runtime auto-updater. */
@@ -635,6 +645,10 @@ export interface PobRuntimeStatus {
   error?: string;
   /** Epoch milliseconds of the most recent GitHub update check. */
   checkedAtMs?: number;
+  /** Bytes downloaded so far while `updateStatus === 'downloading'`. */
+  downloadedBytes?: number;
+  /** Earliest epoch milliseconds the next automatic check may run (e.g. after a rate limit). */
+  nextCheckAfterMs?: number;
 }
 
 /** Result of checking GitHub for a newer tagged `PathOfBuilding-PoE2` release. */

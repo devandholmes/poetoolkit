@@ -161,20 +161,42 @@ export function decodeBase64Url(input: string): Uint8Array {
   return out;
 }
 
+/** Maximum accepted share-code length in characters (real PoB 2 codes are well under 200k). */
+export const POB_SHARE_CODE_MAX_CHARS = 2 * 1024 * 1024;
+
+/** Maximum accepted PoB XML size, both pasted directly and after inflating a share code. */
+export const POB_XML_MAX_BYTES = 16 * 1024 * 1024;
+
 /**
  * Decodes a Path of Building share code (URL-safe Base64 + zlib deflate) into raw XML text.
  *
  * @param shareCode - Base64 + zlib encoded PoB share code.
  * @param zlib - Host zlib implementation.
  * @returns Decoded XML string (`<PathOfBuilding2>...</PathOfBuilding2>` or `<PathOfBuilding>`).
- * @throws `Error` when the code cannot be decoded, inflated, or is not PoB XML.
+ * @throws `Error` when the code is too long, cannot be decoded, inflates past
+ *   {@link POB_XML_MAX_BYTES}, or is not PoB XML.
  */
 export function decodePobShareCode(shareCode: string, zlib: PobZlibCodec): string {
+  if (shareCode.length > POB_SHARE_CODE_MAX_CHARS) {
+    throw new Error(`Invalid PoB share code: longer than ${POB_SHARE_CODE_MAX_CHARS} characters.`);
+  }
   const compressed = decodeBase64Url(shareCode);
   if (compressed.length < 2) {
     throw new Error('Invalid PoB share code: payload is empty.');
   }
-  const xmlBytes = zlib.inflate(compressed);
+  let xmlBytes: Uint8Array;
+  try {
+    xmlBytes = zlib.inflate(compressed, POB_XML_MAX_BYTES);
+  } catch (err) {
+    throw new Error(
+      `Invalid PoB share code: could not decompress within ${POB_XML_MAX_BYTES} bytes (${
+        err instanceof Error ? err.message : String(err)
+      }).`,
+    );
+  }
+  if (xmlBytes.length > POB_XML_MAX_BYTES) {
+    throw new Error(`Invalid PoB share code: decompressed XML exceeds ${POB_XML_MAX_BYTES} bytes.`);
+  }
   const xml = utf8Decoder.decode(xmlBytes).trim();
   if (!xml.includes('<PathOfBuilding')) {
     throw new Error('Decoded payload does not contain valid Path of Building XML.');
@@ -219,11 +241,19 @@ export function unescapeXml(value: string): string {
         return '"';
       case 'apos':
         return "'";
-      default:
-        if (ent.startsWith('#x') || ent.startsWith('#X')) {
-          return String.fromCodePoint(parseInt(ent.slice(2), 16));
-        }
-        return String.fromCodePoint(parseInt(ent.slice(1), 10));
+      default: {
+        const codePoint =
+          ent.startsWith('#x') || ent.startsWith('#X')
+            ? parseInt(ent.slice(2), 16)
+            : parseInt(ent.slice(1), 10);
+        // Out-of-range or surrogate code points would make String.fromCodePoint throw.
+        const valid =
+          Number.isInteger(codePoint) &&
+          codePoint >= 0 &&
+          codePoint <= 0x10ffff &&
+          (codePoint < 0xd800 || codePoint > 0xdfff);
+        return valid ? String.fromCodePoint(codePoint) : '�';
+      }
     }
   });
 }

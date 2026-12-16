@@ -90,6 +90,7 @@ export function PobPanel({ compactOverlay }: RendererPluginPanelProps) {
     pobEquipItem,
     pobEquipClipboardItem,
     pobUpdatePassives,
+    pobEditPassiveTree,
     showToast,
   } = useToolkitStore();
 
@@ -912,20 +913,7 @@ export function PobPanel({ compactOverlay }: RendererPluginPanelProps) {
                             .copyText(name)
                             .then(() => showToast(`Copied "${name}" for Ctrl+F`, 'success'))
                         }
-                        onChangeAllocated={(nextAlloc, nextS1, nextS2) =>
-                          void pobUpdatePassives({
-                            buildId: pobActiveBuild.id,
-                            allocatedNodes: nextAlloc,
-                            weaponSet1Nodes: nextS1,
-                            weaponSet2Nodes: nextS2,
-                          })
-                        }
-                        onChangePlanned={(nextPlanned) =>
-                          void pobUpdatePassives({
-                            buildId: pobActiveBuild.id,
-                            plannedNodes: nextPlanned,
-                          })
-                        }
+                        onEditTree={(edit) => void pobEditPassiveTree(pobActiveBuild.id, edit)}
                       />
                     )}
                   </div>
@@ -1002,15 +990,7 @@ export function PobPanel({ compactOverlay }: RendererPluginPanelProps) {
                             type="button"
                             title="Mark allocated"
                             onClick={() =>
-                              void pobUpdatePassives({
-                                buildId: pobActiveBuild.id,
-                                allocatedNodes: Array.from(
-                                  new Set([...(activeSpec?.nodes ?? []), entry.nodeId]),
-                                ),
-                                plannedNodes: (activeSpec?.plannedNodes ?? []).filter(
-                                  (id) => id !== entry.nodeId,
-                                ),
-                              })
+                              void pobEditPassiveTree(pobActiveBuild.id, { allocate: [entry.nodeId] })
                             }
                             className="rounded p-1 text-emerald-400 hover:bg-emerald-500/20"
                           >

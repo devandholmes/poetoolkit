@@ -8,6 +8,7 @@
  *
  * @module
  */
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parentPort } from 'node:worker_threads';
@@ -18,6 +19,7 @@ import {
   equipItemOnBuildDocument,
   parsePobXml,
   POB_SMOKE_TEST_BUILD_XML,
+  POB_XML_MAX_BYTES,
   serializePobXml,
   validatePobSmokeResult,
   type PobCalculationSummary,
@@ -33,7 +35,16 @@ import {
 
 /** RPC request sent from Main to the PoB Lua worker. */
 export type PobWorkerRequest =
-  | { id: number; type: 'init'; runtimeDir: string; runtimeVersion: string; wasmPath: string; debug?: boolean }
+  | {
+      id: number;
+      type: 'init';
+      runtimeDir: string;
+      runtimeVersion: string;
+      wasmPath: string;
+      /** Expected SHA-256 of the WASM binary; the worker refuses to load any other binary. */
+      wasmSha256?: string;
+      debug?: boolean;
+    }
   | { id: number; type: 'calculateBuild'; xml: string }
   | { id: number; type: 'getTreeGraph'; treeVersion?: string }
   | {
@@ -136,6 +147,7 @@ async function initRuntime(
   runtimeVersion: string,
   wasmPath: string,
   debug = false,
+  wasmSha256?: string,
 ): Promise<{ version: string; treeVersion: string; bootMs: number }> {
   const t0 = Date.now();
   if (engine) {
@@ -154,6 +166,12 @@ async function initRuntime(
   lastCalcSummary = null;
 
   const wasmBytes = new Uint8Array(fs.readFileSync(wasmPath));
+  if (wasmSha256) {
+    const actual = crypto.createHash('sha256').update(wasmBytes).digest('hex');
+    if (actual !== wasmSha256.toLowerCase()) {
+      throw new Error(`Refusing to load Lua WASM binary with unexpected SHA-256 ${actual}.`);
+    }
+  }
   const vm = await LuaEngine.create({
     version: '5.2.4',
     wasmSource: wasmBytes,
@@ -185,7 +203,10 @@ async function initRuntime(
   });
 
   vm.registerFunction('__host_inflateB64', (b64: string) => {
-    return zlib.inflateSync(Buffer.from(String(b64 || ''), 'base64')).toString('base64');
+    // Cap output: Lua can be handed attacker-controlled share codes (decompression bombs).
+    return zlib
+      .inflateSync(Buffer.from(String(b64 || ''), 'base64'), { maxOutputLength: POB_XML_MAX_BYTES })
+      .toString('base64');
   });
 
   vm.registerFunction('__host_log', (msg: string) => {
@@ -323,7 +344,7 @@ function evaluateNodeDelta(
 async function handleRequest(req: PobWorkerRequest): Promise<unknown> {
   switch (req.type) {
     case 'init':
-      return initRuntime(req.runtimeDir, req.runtimeVersion, req.wasmPath, req.debug);
+      return initRuntime(req.runtimeDir, req.runtimeVersion, req.wasmPath, req.debug, req.wasmSha256);
     case 'calculateBuild':
       return calculateBuildXml(req.xml);
     case 'getTreeGraph':

@@ -380,6 +380,24 @@ plugin ID. The tray menu gets an entry that does the same, labelled with the man
 `trayLabel` (or its `name`) and greyed out while the plugin is disabled. Users can rebind it in Settings → Hotkeys. The wiring test fails if `defaultHotkey`
 and the schema default disagree, or if two plugins claim the same action.
 
+### More hotkeys, full-viewport overlays, and item insights
+
+A plugin can own extra hotkeys with `manifest.secondaryHotkeys` (each needs its own defaulted
+{js:obj}`HotkeyConfigSchema` key, a `label` for Settings → Hotkeys, and an optional `trayLabel`).
+They follow the same rules: registered only while the plugin is enabled and checked by the wiring
+test.
+
+Two renderer surfaces let a plugin extend the host without the host naming it:
+
+- **`FullViewportOverlayComponent`** — a full-window interactive surface (the PoB passive tree
+  overlay). Open it from a secondary hotkey with `opensFullViewportOverlay: true`, or from the
+  plugin's own UI with `setFullViewportOverlay(pluginId)`. The host tracks the open overlay by
+  plugin ID (`fullViewportOverlayPluginId`) and closes it when the plugin is disabled.
+- **`ItemInsightComponent`** — a small insight about an item another plugin is showing (the PoB
+  upgrade-delta strip inside Price Check). Item views render `<PluginItemInsights>`, which mounts
+  every enabled plugin's insight inside that plugin's own `PluginErrorBoundary`, so neither
+  plugin imports the other and a crash is attributed to the right plugin.
+
 ## Step 8: Verify
 
 ```powershell
