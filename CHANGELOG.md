@@ -26,6 +26,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Deprecated
 - `BUILTIN_TOOL_MODULES` / `ToolModuleManifest` (unused by the host; read plugin manifests instead).
+- `AppSettings.vendorAutomation` (`VendorAutomationConfigSchema`) and the `stashSearch` fields `showOverlayArrows`, `autoClearOnZoneLeave`, and `autoSyncOnStartup`: the `regex-builder` plugin config replaces them, and they are read only by the one-time settings migration.
 
 ## [1.0.0] — 2026-12-15
 

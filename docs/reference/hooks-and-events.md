@@ -63,6 +63,12 @@ such as every `zone-entered` event.
 | `log-attached` | `path` | The watcher started tailing a file. |
 | `log-error` | `message` | The log could not be read. |
 
+A plugin can ask Main to open its panel when one of these events arrives by declaring
+`autoOpenTriggers` in its manifest ({js:obj}`PluginAutoOpenTrigger`). Main resolves the first
+matching trigger with {js:obj}`findAutoOpenTrigger`, only while the overlay is attached in
+`hud-passthrough` mode, and then sends `event:hotkeyTriggered` for that plugin's `hotkeyAction`.
+The built-in `regex-builder` plugin uses this to open in Vendor mode on `vendor-interaction`.
+
 ## Hotkey actions
 
 {js:obj}`HotkeyAction` is the set of keys of {js:obj}`HotkeyConfigSchema`. Host actions

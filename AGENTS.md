@@ -94,7 +94,9 @@ PoEToolkit is a TypeScript npm-workspaces monorepo. Dependencies point one way:
   identity. `OverlayPanelId` and `ToolModuleId` derive from it, and `HotkeyAction` derives from
   `HotkeyConfigSchema`'s keys. Extend the source, then follow the compiler errors.
 - **Tests**: Vitest, colocated `*.test.ts`. Test plugins through `PluginRegistry`. Assert on error
-  codes. `plugins/builtins.test.ts` enforces wiring invariants — do not weaken it.
+  codes. `plugins/builtins.test.ts` enforces wiring invariants — do not weaken it. Main-process
+  tests mock `electron` with `main/testing/electron-mock.ts` and build a `MainContext` with
+  `createTestContext()` (`main/testing/fake-context.ts`); they are not part of the coverage gate.
 - **IPC**: channel names `<area>:<verb>`; Main→renderer events `event:<name>` (send with
   `sendToRenderer(ctx, …)`). Add the method to `PoeToolkitDesktopApi` with a TSDoc line naming the
   channel, the handler via `handleIpc` (from `createHandleIpc(ctx)`, validate every argument) in
