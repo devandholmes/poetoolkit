@@ -1,16 +1,24 @@
 #!/usr/bin/env node
 /**
- * Downloads a tagged release of PathOfBuildingCommunity/PathOfBuilding-PoE2 from GitHub
- * and builds the stripped, offline fallback runtime archive at `resources/pob-fallback.zip`
- * (plus `resources/pob-fallback-meta.json`).
+ * Builds the bundled offline PathOfBuilding-PoE2 runtime snapshot (`resources/pob-fallback.zip`
+ * plus `resources/pob-fallback-meta.json`) from an upstream GitHub release.
  *
- * Only upstream Lua calculation scripts, `TreeData/<ver>/tree.lua` + `legion`, `runtime/lua/`,
- * `manifest.xml`, and `LICENSE.md` are retained; binaries, DLLs, art textures, and duplicate
- * `tree.json` files are stripped so the bundled archive stays compact (~7 MB).
+ * The snapshot is a **generated build artifact and is not committed** (it would add 4–12 MB to git
+ * history per upstream release). What is committed is `resources/pob-fallback.lock.json`: the
+ * pinned release tag and the SHA-256 of the snapshot's file set. Building verifies the downloaded
+ * content against that hash, so every build of a lock produces the same runtime files, and the
+ * zip itself is deterministic (fixed timestamps, no build time inside).
+ *
+ * Only the headless runtime file set is kept (`isAllowedPobRuntimePath` from `@poetoolkit/core`):
+ * upstream Lua modules, `TreeData` Lua and WebP artwork, `runtime/lua/`, `manifest.xml`, license.
  *
  * Usage:
  *   npm run build --workspace=@poetoolkit/core
- *   node scripts/sync-pob-fallback.mjs [--tag v0.26.0] [--out resources/pob-fallback.zip]
+ *   node scripts/sync-pob-fallback.mjs                 # build the pinned release (no-op when current)
+ *   node scripts/sync-pob-fallback.mjs --latest        # pin the latest upstream release, then build
+ *   node scripts/sync-pob-fallback.mjs --tag v0.26.0   # pin a specific release, then build
+ *   Options: --out <zip path> (default resources/pob-fallback.zip),
+ *            --lock <lock path> (default resources/pob-fallback.lock.json)
  */
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -200,17 +208,51 @@ function parseLatestTreeVersionFromGameVersions(gameVersionsText) {
   return list.length > 0 ? list[list.length - 1] : null;
 }
 
-async function main() {
-  const isAllowedPobRuntimePath = await loadRuntimeFileFilter();
-  const args = process.argv.slice(2);
-  const tagIdx = args.indexOf('--tag');
-  const outIdx = args.indexOf('--out');
-  const requestedTag = tagIdx >= 0 ? args[tagIdx + 1] : null;
-  const outZipPath = path.resolve(ROOT, outIdx >= 0 ? args[outIdx + 1] : 'resources/pob-fallback.zip');
-  const outMetaPath = path.resolve(path.dirname(outZipPath), 'pob-fallback-meta.json');
+/** Lock fields: the pinned release and the SHA-256 of the snapshot's file set. */
+const LOCK_FIELDS = [
+  'repo',
+  'version',
+  'tagName',
+  'publishedAt',
+  'upstreamArchiveSha256',
+  'manifestSha256',
+  'fileCount',
+  'treeVersions',
+  'latestTreeVersion',
+];
 
-  const releaseUrl = requestedTag
-    ? `https://api.github.com/repos/${UPSTREAM_REPO}/releases/tags/${encodeURIComponent(requestedTag)}`
+function argValue(args, name) {
+  const idx = args.indexOf(name);
+  return idx >= 0 && args[idx + 1] && !args[idx + 1].startsWith('--') ? args[idx + 1] : null;
+}
+
+function readJsonIfExists(filePath) {
+  try {
+    return JSON.parse(fs.readFileSync(filePath, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+function sha256(buf) {
+  return crypto.createHash('sha256').update(buf).digest('hex');
+}
+
+/** `true` when the generated snapshot on disk was built from exactly the locked file set. */
+function snapshotMatchesLock(zipPath, metaPath, lock) {
+  const meta = readJsonIfExists(metaPath);
+  if (!meta || !fs.existsSync(zipPath)) return false;
+  return (
+    meta.tagName === lock.tagName &&
+    meta.manifestSha256 === lock.manifestSha256 &&
+    sha256(fs.readFileSync(zipPath)) === meta.bundledZipSha256
+  );
+}
+
+/** Downloads an upstream release (or the latest when `tag` is null) and packs the runtime file set. */
+async function buildSnapshot(tag, isAllowedPobRuntimePath) {
+  const releaseUrl = tag
+    ? `https://api.github.com/repos/${UPSTREAM_REPO}/releases/tags/${encodeURIComponent(tag)}`
     : `https://api.github.com/repos/${UPSTREAM_REPO}/releases/latest`;
 
   console.log(`[pob-sync] Fetching release metadata: ${releaseUrl}`);
@@ -224,7 +266,7 @@ async function main() {
     throw new Error(`GitHub API error HTTP ${metaRes.status}: ${await metaRes.text()}`);
   }
   const release = await metaRes.json();
-  const tagName = String(release.tag_name ?? requestedTag ?? '').trim();
+  const tagName = String(release.tag_name ?? tag ?? '').trim();
   const version = tagName.replace(/^v/i, '');
   const zipUrl = String(release.zipball_url ?? '');
   if (!tagName || !zipUrl || !isAllowedGithubUrl(zipUrl)) {
@@ -239,8 +281,11 @@ async function main() {
   if (!zipRes.ok) {
     throw new Error(`Zipball download failed HTTP ${zipRes.status}`);
   }
+  if (zipRes.url && !isAllowedGithubUrl(zipRes.url)) {
+    throw new Error(`Zipball download was redirected to a non-GitHub host: ${new URL(zipRes.url).hostname}`);
+  }
   const upstreamZip = Buffer.from(await zipRes.arrayBuffer());
-  const upstreamArchiveSha256 = crypto.createHash('sha256').update(upstreamZip).digest('hex');
+  const upstreamArchiveSha256 = sha256(upstreamZip);
 
   const entries = [];
   const treeVersionsSet = new Set();
@@ -267,8 +312,7 @@ async function main() {
   entries.sort((a, b) => a.name.localeCompare(b.name));
   const manifestHasher = crypto.createHash('sha256');
   for (const f of entries) {
-    const fileHash = crypto.createHash('sha256').update(f.data).digest('hex');
-    manifestHasher.update(`${f.name}:${fileHash}\n`);
+    manifestHasher.update(`${f.name}:${sha256(f.data)}\n`);
   }
   const manifestSha256 = manifestHasher.digest('hex');
   const treeVersions = [...treeVersionsSet].sort();
@@ -285,33 +329,80 @@ async function main() {
     latestTreeVersion,
     fileCount: entries.length,
     uncompressedBytes: totalRawBytes,
-    syncedAtIso: new Date().toISOString(),
   };
 
+  // The embedded copy carries no build time, so the zip bytes depend only on the file set.
   entries.push({
     name: 'metadata.json',
     data: Buffer.from(`${JSON.stringify(metadata, null, 2)}\n`, 'utf8'),
   });
 
   const packedZip = buildZipArchive(entries);
-  const bundledZipSha256 = crypto.createHash('sha256').update(packedZip).digest('hex');
-  metadata.bundledZipSha256 = bundledZipSha256;
-  metadata.compressedBytes = packedZip.length;
+  return {
+    packedZip,
+    totalRawBytes,
+    fileCount: entries.length,
+    metadata: {
+      ...metadata,
+      syncedAtIso: new Date().toISOString(),
+      bundledZipSha256: sha256(packedZip),
+      compressedBytes: packedZip.length,
+    },
+  };
+}
+
+async function main() {
+  const isAllowedPobRuntimePath = await loadRuntimeFileFilter();
+  const args = process.argv.slice(2);
+  const latest = args.includes('--latest');
+  const requestedTag = argValue(args, '--tag');
+  const outZipPath = path.resolve(ROOT, argValue(args, '--out') ?? 'resources/pob-fallback.zip');
+  const outMetaPath = path.resolve(path.dirname(outZipPath), 'pob-fallback-meta.json');
+  const lockPath = path.resolve(ROOT, argValue(args, '--lock') ?? 'resources/pob-fallback.lock.json');
+  const repin = latest || Boolean(requestedTag);
+  const lock = readJsonIfExists(lockPath);
+
+  if (!repin && !lock) {
+    throw new Error(
+      `${path.relative(ROOT, lockPath)} is missing: pin a release with --latest or --tag <tag>.`,
+    );
+  }
+  if (!repin && snapshotMatchesLock(outZipPath, outMetaPath, lock)) {
+    console.log(
+      `[pob-sync] ${path.relative(ROOT, outZipPath)} already matches the lock (${lock.tagName}); nothing to do.`,
+    );
+    return;
+  }
+
+  const snapshot = await buildSnapshot(repin ? requestedTag : lock.tagName, isAllowedPobRuntimePath);
+  if (!repin && snapshot.metadata.manifestSha256 !== lock.manifestSha256) {
+    throw new Error(
+      `Upstream ${lock.tagName} no longer matches ${path.relative(ROOT, lockPath)} ` +
+        `(file-set SHA-256 ${snapshot.metadata.manifestSha256} != ${lock.manifestSha256}). ` +
+        `If the runtime file allowlist changed on purpose, re-pin with: ` +
+        `node scripts/sync-pob-fallback.mjs --tag ${lock.tagName}`,
+    );
+  }
 
   fs.mkdirSync(path.dirname(outZipPath), { recursive: true });
-  fs.writeFileSync(outZipPath, packedZip);
-  fs.writeFileSync(outMetaPath, `${JSON.stringify(metadata, null, 2)}\n`);
+  fs.writeFileSync(outZipPath, snapshot.packedZip);
+  fs.writeFileSync(outMetaPath, `${JSON.stringify(snapshot.metadata, null, 2)}\n`);
+  if (repin) {
+    const nextLock = Object.fromEntries(LOCK_FIELDS.map((k) => [k, snapshot.metadata[k]]));
+    fs.writeFileSync(lockPath, `${JSON.stringify(nextLock, null, 2)}\n`);
+    console.log(`[pob-sync] Pinned ${nextLock.tagName} in ${path.relative(ROOT, lockPath)}.`);
+  }
 
   console.log(
-    `[pob-sync] Packed ${entries.length} files (${(totalRawBytes / (1024 * 1024)).toFixed(2)} MB raw -> ` +
-      `${(packedZip.length / (1024 * 1024)).toFixed(2)} MB zip) for ${tagName}, ` +
-      `latestTreeVersion=${latestTreeVersion} -> ${path.relative(ROOT, outZipPath)}`,
+    `[pob-sync] Packed ${snapshot.fileCount} files (${(snapshot.totalRawBytes / (1024 * 1024)).toFixed(2)} MB raw -> ` +
+      `${(snapshot.packedZip.length / (1024 * 1024)).toFixed(2)} MB zip) for ${snapshot.metadata.tagName}, ` +
+      `latestTreeVersion=${snapshot.metadata.latestTreeVersion} -> ${path.relative(ROOT, outZipPath)}`,
   );
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   main().catch((err) => {
-    console.error('[pob-sync] Failed:', err);
+    console.error('[pob-sync] Failed:', err instanceof Error ? err.message : err);
     process.exit(1);
   });
 }

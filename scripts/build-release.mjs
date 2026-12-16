@@ -139,6 +139,7 @@ function main() {
     console.log('\n[dry-run] Planned steps:');
     if (iconsMissing) console.log('  0. npm run icons (generate .ico/.icns/.png from assets/icon.svg)');
     if (!opts.skipCi) console.log('  1. npm run ci');
+    console.log('  1b. node scripts/sync-pob-fallback.mjs (bundled PoB runtime from resources/pob-fallback.lock.json)');
     console.log(`  2. npx ${builderArgs.join(' ')}`);
     console.log('  3. Generate release/SHA256SUMS.txt');
     return;
@@ -151,6 +152,10 @@ function main() {
   if (!opts.skipCi) {
     runStep('Running full CI verification & production bundle', 'npm', ['run', 'ci']);
   }
+
+  // The bundled PoB runtime is a generated artifact pinned by resources/pob-fallback.lock.json
+  // (not committed); build it and verify it against the lock before packaging.
+  runStep('Generating bundled PoB runtime snapshot', 'node', ['scripts/sync-pob-fallback.mjs']);
 
   runStep(`Packaging standalone ${target} executable(s)`, 'npx', builderArgs);
 

@@ -266,7 +266,7 @@ export function buildPobTreeArtReport(
           'warn',
           `${missing.length} sheet file(s) referenced by spriteCoords are not on disk.`,
           missing,
-          'Upstream added or renamed sheets: make sure packages/core/src/pob/runtime-files.ts (isPobTreeArtPath) keeps them, then re-run scripts/sync-pob-fallback.mjs.',
+          'Upstream added or renamed sheets: make sure packages/core/src/pob/runtime-files.ts (isPobTreeArtPath) keeps them, then re-pin the bundle with node scripts/sync-pob-fallback.mjs --tag <current tag>.',
         ),
       );
     }

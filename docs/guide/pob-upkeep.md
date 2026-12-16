@@ -16,9 +16,26 @@ releases, one source with one version.
    against upstream `manifest.xml`, runs a headless smoke calculation, and activates it. Tree data
    and artwork update together with the math, so they can never disagree.
 2. **In CI**, `.github/workflows/pob-upstream-sync.yml` runs daily. When upstream publishes a new
-   release it refreshes the bundled offline snapshot (`resources/pob-fallback.zip`), runs
+   release it re-pins `resources/pob-fallback.lock.json`, builds the snapshot from it, runs
    `scripts/pob-runtime-report.mjs`, and opens a pull request whose body is the report. A clean
    report (`ok`) only needs a merge.
+
+## The bundled offline snapshot
+
+Installers ship a snapshot of one upstream release so PoB works offline on first launch. It is a
+**generated build artifact, never committed** (a snapshot is 5–13 MB and git cannot delta most
+of it, so committing one per upstream release would bloat every clone). The repository commits
+only `resources/pob-fallback.lock.json`: the pinned tag and the SHA-256 of the snapshot's file
+set.
+
+- `npm run pob:bundle` builds `resources/pob-fallback.zip` from the lock (a no-op when it is
+  current) and fails if the downloaded content no longer matches the pinned hash. Run it once for
+  local `npm run dev` sessions that need the offline runtime; release builds
+  (`scripts/build-release.mjs`) run it before packaging.
+- `node scripts/sync-pob-fallback.mjs --latest` (or `--tag vX.Y.Z`) re-pins the lock. Re-pin the
+  same tag after changing the runtime file allowlist on purpose.
+- Builds of the same lock are byte-identical, so an app update only re-extracts the bundled
+  runtime when its content actually changed.
 
 ## When something needs attention
 
@@ -30,9 +47,9 @@ Get the full report, with sample keys and fix hints:
 
 - **Settings → Path of Building → Copy artwork report** (paste it to an agent with this page);
 - the dev log line `[POB] assets:report`;
-- `node scripts/pob-runtime-report.mjs --out report.json --md report.md` after `npm run build`
-  (add `--zip <path>` to check another snapshot, e.g. one made with
-  `node scripts/sync-pob-fallback.mjs --tag vX.Y.Z --out <path>`).
+- `npm run pob:report -- --out report.json --md report.md` after `npm run build` and
+  `npm run pob:bundle` (add `--zip <path>` to check another snapshot, e.g. one made with
+  `node scripts/sync-pob-fallback.mjs --tag vX.Y.Z --out <path> --lock <scratch lock path>`).
 
 After any fix, re-run the report script until the latest tree is `ok`, then run `npm run ci`.
 
@@ -52,7 +69,8 @@ As an `error` on a new tree it means upstream changed its artwork format: find h
 `packages/core/src/pob/tree-art.ts` to read it.
 
 **`MISSING_SHEET_FILE`** — `spriteCoords` names a sheet that was not extracted. Upstream added or
-renamed a sheet file: update `isPobTreeArtPath`, re-run `scripts/sync-pob-fallback.mjs`.
+renamed a sheet file: update `isPobTreeArtPath`, then re-pin with
+`node scripts/sync-pob-fallback.mjs --tag <current tag>`.
 
 **`UNRESOLVED_NODE_ICON` / `UNRESOLVED_NODE_FRAME`** — node icon or frame keys do not match any
 sprite. Check how upstream now sets `node.icon` and `node.overlay` (`PassiveTree.lua`,

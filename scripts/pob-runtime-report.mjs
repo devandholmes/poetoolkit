@@ -80,6 +80,7 @@ async function main() {
   const workerPath = path.resolve(ROOT, 'apps/desktop/out/main/pob-worker.js');
   const wasmPath = path.resolve(ROOT, 'node_modules/rainsi-lua/wasm/lua-5.2.4.wasm');
   if (!fs.existsSync(workerPath)) throw new Error('Build the desktop app first (npm run build): out/main/pob-worker.js is missing.');
+  if (!fs.existsSync(zipPath)) throw new Error(`${path.relative(ROOT, zipPath)} is missing: generate it with npm run pob:bundle.`);
 
   const core = await loadCore();
   const runtimeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pob-runtime-report-'));

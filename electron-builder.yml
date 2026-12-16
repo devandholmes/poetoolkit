@@ -37,10 +37,12 @@ files:
       - dist/**/*
       - wasm/lua-5.2.4.wasm
       - "!**/*.map"
+# extraResources paths resolve from the repository root (not directories.app). The PoB snapshot is
+# generated from resources/pob-fallback.lock.json by scripts/build-release.mjs before packaging.
 extraResources:
-  - from: ../../resources/pob-fallback.zip
+  - from: resources/pob-fallback.zip
     to: pob-fallback/pob-fallback.zip
-  - from: ../../resources/pob-fallback-meta.json
+  - from: resources/pob-fallback-meta.json
     to: pob-fallback/pob-fallback-meta.json
 asarUnpack:
   - "**/*.node"

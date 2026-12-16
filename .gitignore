@@ -33,3 +33,7 @@ Thumbs.db
 !.vscode/extensions.json
 !.vscode/settings.json
 .idea/
+
+# Generated PoB runtime snapshot (build artifact; pinned by resources/pob-fallback.lock.json)
+resources/pob-fallback.zip
+resources/pob-fallback-meta.json

@@ -149,6 +149,7 @@ npm run docs          # TypeDoc API extraction + strict Sphinx build (needs docs
 npm run dist:check    # release plan dry run
 npm run dev           # Electron + Vite HMR (dev action logs on)
 npm run icons         # regenerate platform icons from assets/icon.svg
+npm run pob:bundle    # build the bundled PoB runtime from resources/pob-fallback.lock.json (generated, not committed)
 ```
 
 Before opening a PR: `npm run ci`, `npm run docs`, and on Windows `npm run smoke`.
