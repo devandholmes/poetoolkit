@@ -35,10 +35,23 @@ import appLogoSvg from '../assets/icon.svg';
  */
 const HOTKEY_ROWS: Array<{ key: keyof HotkeyConfig; label: string; pluginId?: string }> = [
   ...RENDERER_PLUGINS.flatMap((desc) => {
-    const action = getBuiltinPluginManifest(desc.id)?.hotkeyAction;
-    return action
-      ? [{ key: action, label: desc.hotkeyLabel ?? desc.overlayTitle, pluginId: desc.id }]
-      : [];
+    const manifest = getBuiltinPluginManifest(desc.id);
+    const rows: Array<{ key: keyof HotkeyConfig; label: string; pluginId?: string }> = [];
+    if (manifest?.hotkeyAction) {
+      rows.push({
+        key: manifest.hotkeyAction,
+        label: desc.hotkeyLabel ?? desc.overlayTitle,
+        pluginId: desc.id,
+      });
+    }
+    for (const sec of manifest?.secondaryHotkeys ?? []) {
+      rows.push({
+        key: sec.action,
+        label: sec.label,
+        pluginId: desc.id,
+      });
+    }
+    return rows;
   }),
   { key: 'toggleOverlayMode', label: 'Toggle HUD / Interactive' },
   { key: 'openSettings', label: 'Open Settings Menu' },
@@ -836,12 +849,18 @@ export function SettingsPanel() {
                   </div>
 
                   {dbStats && (
-                    <div className="grid grid-cols-3 gap-1.5 text-center font-mono text-[10px]">
+                    <div className="grid grid-cols-4 gap-1.5 text-center font-mono text-[10px]">
                       <div className="rounded-lg border border-zinc-800/80 bg-obsidian-950/70 p-1.5">
                         <div className="text-xs font-bold text-amber-300">
                           {dbStats.stashItemCount}
                         </div>
                         <div className="text-[9px] text-zinc-500">Stash Items</div>
+                      </div>
+                      <div className="rounded-lg border border-zinc-800/80 bg-obsidian-950/70 p-1.5">
+                        <div className="text-xs font-bold text-purple-300">
+                          {dbStats.pobBuildCount}
+                        </div>
+                        <div className="text-[9px] text-zinc-500">PoB Builds</div>
                       </div>
                       <div className="rounded-lg border border-zinc-800/80 bg-obsidian-950/70 p-1.5">
                         <div className="text-xs font-bold text-sky-300">

@@ -17,6 +17,12 @@ import {
   type OverlayPanelId,
   type PanelLayoutConfig,
   type PluginRuntimeSnapshot,
+  type PobBuildDocument,
+  type PobCalculationSummary,
+  type PobItemDeltaResult,
+  type PobRuntimeStatus,
+  type PobSavedBuildMeta,
+  type PobTreeGraph,
   type RateLimitSnapshot,
   type RegexCategory,
   type RegexTargetMode,
@@ -37,7 +43,15 @@ import type {
   OverlayMode,
   OverlayStatus,
 } from '@poetoolkit/native-os';
-import type { AnchorPoint, ParsedItemResponse } from '../../../main/ipc-contract.js';
+import type {
+  AnchorPoint,
+  CharacterLevelState,
+  ParsedItemResponse,
+  PobCreateBuildRequest,
+  PobEquipItemRequest,
+  PobImportBuildRequest,
+  PobUpdatePassivesRequest,
+} from '../../../main/ipc-contract.js';
 import { logUiAction, setRendererDebugLogging } from '../lib/debug-log.js';
 
 /** A transient notification shown in HUD and Companion modes. */
@@ -101,6 +115,16 @@ const INITIAL_UPDATE_STATE: UpdateState = {
   status: 'idle',
   currentVersion: POETOOLKIT_VERSION,
   githubRepo: DEFAULT_APP_SETTINGS.updates.githubRepo,
+};
+
+const INITIAL_POB_RUNTIME_STATUS: PobRuntimeStatus = {
+  ready: false,
+  activeVersion: null,
+  activeTreeVersion: null,
+  activeIsBundled: false,
+  workerState: 'stopped',
+  updateStatus: 'idle',
+  installedVersions: [],
 };
 
 function mergePersistedRegexDraft(raw: Record<string, unknown> | null | undefined): RegexDraftState {
@@ -177,8 +201,30 @@ export interface ToolkitState {
   installedBrowsers: InstalledBrowser[];
   /** Latest zone from `Client.txt`, or `null` before the first zone change. */
   currentZone: string | null;
+  /** Latest character level-up detected from `Client.txt`, or `null`. */
+  characterLevel: CharacterLevelState | null;
   /** Most recently captured or pasted item with its estimate and links. */
   parsedItemResult: ParsedItemResponse | null;
+  /** Path of Building (PoE 2) runtime and auto-updater status. */
+  pobRuntimeStatus: PobRuntimeStatus;
+  /** Metadata list of saved Path of Building (PoE 2) builds. */
+  pobBuilds: PobSavedBuildMeta[];
+  /** Currently active Path of Building (PoE 2) build document, or `null`. */
+  pobActiveBuild: PobBuildDocument | null;
+  /** Latest calculation summary for the active PoB 2 build, or `null`. */
+  pobActiveSummary: PobCalculationSummary | null;
+  /** Loaded upstream PoE 2 passive tree graph for canvas & HUD guidance. */
+  pobTreeGraph: PobTreeGraph | null;
+  /** `true` while the passive tree graph is loading from Main/Lua worker. */
+  pobTreeLoading: boolean;
+  /** `true` while the full-viewport translucent PoB Passive Tree Overlay is open. */
+  pobTreeOverlayOpen: boolean;
+  /** Latest clipboard item upgrade delta evaluation for the HUD card. */
+  pobItemDelta: PobItemDeltaResult | null;
+  /** Recent `Client.txt` level-up pulse surfaced on the Next Passive Nodes HUD. */
+  pobLevelUpPulse: { level: number; className: string; atMs: number } | null;
+  /** `true` while a PoB build mutation or calculation IPC call is in flight. */
+  pobBusy: boolean;
   /** Cached public/imported stash items. */
   stashSnapshot: StashSyncSnapshot | null;
   stashSyncing: boolean;
@@ -240,6 +286,49 @@ export interface ToolkitState {
   installUpdateAndRestart: () => Promise<void>;
   refreshDbStats: () => Promise<void>;
   clearApiCache: () => Promise<void>;
+  /** Opens or closes the full-viewport translucent PoB Passive Tree Overlay. */
+  setPobTreeOverlayOpen: (open: boolean) => void;
+  /** Dismisses the currently displayed PoB clipboard Item Upgrade Delta Card. */
+  dismissPobItemDelta: () => void;
+  /** Clears the active level-up pulse badge on the Next Passive Nodes HUD. */
+  clearPobLevelUpPulse: () => void;
+  /** Loads the upstream PoE 2 passive skill tree graph (cached in Main SQLite). */
+  pobLoadTreeGraph: (treeVersion?: string) => Promise<PobTreeGraph | null>;
+  /** Creates a new blank PoB 2 build and activates it. */
+  pobCreateBuild: (params?: PobCreateBuildRequest) => Promise<void>;
+  /** Saves and optionally recalculates a modified PoB 2 build document. */
+  pobSaveBuild: (
+    doc: PobBuildDocument,
+    options?: { setActive?: boolean; recalculate?: boolean },
+  ) => Promise<void>;
+  /** Switches the active PoB 2 build. */
+  pobSelectBuild: (id: string) => Promise<void>;
+  /** Duplicates an existing PoB 2 build. */
+  pobCloneBuild: (id: string, newName?: string) => Promise<void>;
+  /** Deletes a saved PoB 2 build. */
+  pobDeleteBuild: (id: string) => Promise<void>;
+  /** Imports a PoB 2 build from a share code, XML document, or `pobb.in` link. */
+  pobImportBuild: (params: PobImportBuildRequest) => Promise<boolean>;
+  /** Opens a native file dialog to import a `.xml` PoB 2 build. */
+  pobImportBuildFile: () => Promise<boolean>;
+  /** Exports a saved PoB 2 build as a share code, XML string, or `pobb.in` URL. */
+  pobExportBuild: (buildId: string, format: 'code' | 'xml' | 'pobbin') => Promise<string | null>;
+  /** Opens a native save dialog to write a PoB 2 `.xml` build file. */
+  pobExportBuildFile: (buildId: string) => Promise<void>;
+  /** Triggers an upstream Lua recalculation for a PoB 2 build. */
+  pobCalculateBuild: (buildId?: string) => Promise<void>;
+  /** Equips an item into a PoB 2 build slot and recalculates. */
+  pobEquipItem: (params: PobEquipItemRequest) => Promise<void>;
+  /** Equips the currently copied in-game clipboard item into the active build. */
+  pobEquipClipboardItem: (slot?: string) => Promise<void>;
+  /** Updates passive tree allocations, planned progression queue, or character metadata. */
+  pobUpdatePassives: (params: PobUpdatePassivesRequest) => Promise<void>;
+  /** Checks GitHub Releases for a newer upstream `PathOfBuilding-PoE2` runtime. */
+  pobCheckRuntimeUpdate: () => Promise<void>;
+  /** Downloads, smoke-tests, and activates the latest upstream `PathOfBuilding-PoE2` runtime. */
+  pobInstallRuntimeUpdate: () => Promise<void>;
+  /** Rolls back the active upstream PoB runtime to an installed version. */
+  pobRollbackRuntime: (version: string) => Promise<void>;
   /** Shows a toast for a few seconds. */
   showToast: (message: string, tone?: 'info' | 'success' | 'warn') => void;
 }
@@ -336,7 +425,18 @@ export const useToolkitStore = create<ToolkitState>((set, get) => ({
     { id: 'system-default', name: 'System Default Browser', executablePath: '', isSystemDefault: true },
   ],
   currentZone: null,
+  characterLevel: null,
   parsedItemResult: null,
+  pobRuntimeStatus: { ...INITIAL_POB_RUNTIME_STATUS },
+  pobBuilds: [],
+  pobActiveBuild: null,
+  pobActiveSummary: null,
+  pobTreeGraph: null,
+  pobTreeLoading: false,
+  pobTreeOverlayOpen: false,
+  pobItemDelta: null,
+  pobLevelUpPulse: null,
+  pobBusy: false,
   stashSnapshot: null,
   stashSyncing: false,
   stashDetectingAccount: false,
@@ -398,7 +498,12 @@ export const useToolkitStore = create<ToolkitState>((set, get) => ({
       leagueDetection: initial.leagueDetection,
       installedBrowsers: initial.installedBrowsers,
       currentZone: initial.currentZone,
+      characterLevel: initial.characterLevel,
       stashSnapshot: initial.stashSnapshot,
+      pobRuntimeStatus: initial.pobRuntimeStatus ?? { ...INITIAL_POB_RUNTIME_STATUS },
+      pobBuilds: initial.pobBuilds ?? [],
+      pobActiveBuild: initial.pobActiveBuild?.doc ?? null,
+      pobActiveSummary: initial.pobActiveBuild?.summary ?? null,
       updateState: initial.updateState,
       dbStats: initial.dbStats,
       debugLoggingEnabled: initial.debugLoggingEnabled,
@@ -418,6 +523,7 @@ export const useToolkitStore = create<ToolkitState>((set, get) => ({
 
     api.onPluginsChanged((plugins) => {
       set((state) => {
+        const pobDisabled = plugins.some((p) => p.manifest.id === 'pob' && !p.enabled);
         const currentIsDisabledPlugin =
           state.activeTab !== 'settings' &&
           plugins.some((p) => p.manifest.id === state.activeTab && !p.enabled);
@@ -427,6 +533,7 @@ export const useToolkitStore = create<ToolkitState>((set, get) => ({
         return {
           plugins,
           activeTab: fallbackTab,
+          ...(pobDisabled ? { pobTreeOverlayOpen: false, pobItemDelta: null } : {}),
         };
       });
     });
@@ -435,6 +542,10 @@ export const useToolkitStore = create<ToolkitState>((set, get) => ({
       set((state) => ({
         overlayStatus,
         stashCalibrating: overlayStatus.mode === 'interactive' ? state.stashCalibrating : false,
+        pobTreeOverlayOpen:
+          overlayStatus.gameAttached && overlayStatus.mode !== 'interactive'
+            ? false
+            : state.pobTreeOverlayOpen,
       }));
     });
 
@@ -446,7 +557,38 @@ export const useToolkitStore = create<ToolkitState>((set, get) => ({
           currentZone: ev.zoneName,
           activeStashRegex: shouldClear ? '' : state.activeStashRegex,
         }));
+      } else if (ev.type === 'level-up') {
+        set({
+          characterLevel: {
+            characterName: ev.characterName,
+            className: ev.className,
+            level: ev.level,
+            updatedAtMs: Date.now(),
+          },
+          pobLevelUpPulse: {
+            level: ev.level,
+            className: ev.className,
+            atMs: Date.now(),
+          },
+        });
       }
+    });
+
+    api.onPobRuntimeStatus((pobRuntimeStatus) => {
+      set({ pobRuntimeStatus });
+    });
+
+    api.onPobItemDelta((pobItemDelta) => {
+      set({ pobItemDelta });
+    });
+
+    api.onPobActiveBuildChanged((payload) => {
+      set({
+        pobActiveBuild: payload.build,
+        pobActiveSummary: payload.summary,
+        pobBuilds: payload.builds,
+      });
+      void get().refreshDbStats();
     });
 
     api.onLeagueSync((payload) => {
@@ -479,6 +621,25 @@ export const useToolkitStore = create<ToolkitState>((set, get) => ({
         get().showToast(ev.toastMessage, 'warn');
         return;
       }
+      if (ev.openPobTreeOverlay) {
+        const state = get();
+        if (state.pobTreeOverlayOpen) {
+          set({ pobTreeOverlayOpen: false });
+          if (state.overlayStatus.gameAttached) {
+            void state.dismissOverlayToGame();
+          }
+          return;
+        }
+        set({
+          activeTab: 'pob',
+          pobTreeOverlayOpen: true,
+          anchorPoint: ev.anchorPoint ?? null,
+        });
+        if (!state.pobTreeGraph) {
+          void state.pobLoadTreeGraph();
+        }
+        return;
+      }
       if (ev.activeModule) {
         set((state) => {
           const nextDraft = ev.preferredRegexTarget
@@ -495,6 +656,7 @@ export const useToolkitStore = create<ToolkitState>((set, get) => ({
           }
           return {
             activeTab: ev.activeModule!,
+            pobTreeOverlayOpen: false,
             anchorPoint: ev.anchorPoint ?? null,
             ...(ev.capturedItem?.item ? { parsedItemResult: ev.capturedItem } : {}),
             regexDraft: nextDraft,
@@ -631,7 +793,7 @@ export const useToolkitStore = create<ToolkitState>((set, get) => ({
 
   dismissOverlayToGame: async () => {
     logUiAction('overlay:dismissToGame', { activeTab: get().activeTab });
-    set({ stashCalibrating: false });
+    set({ stashCalibrating: false, pobTreeOverlayOpen: false });
     await window.poetoolkit.focusGame();
   },
 
@@ -794,5 +956,317 @@ export const useToolkitStore = create<ToolkitState>((set, get) => ({
       return;
     }
     set({ parsedItemResult: res, activeTab: 'price-check' });
+  },
+
+  setPobTreeOverlayOpen: (open) => {
+    set({ pobTreeOverlayOpen: open });
+    if (open && !get().pobTreeGraph) {
+      void get().pobLoadTreeGraph();
+    }
+  },
+
+  dismissPobItemDelta: () => set({ pobItemDelta: null }),
+
+  clearPobLevelUpPulse: () => set({ pobLevelUpPulse: null }),
+
+  pobLoadTreeGraph: async (treeVersion) => {
+    const existing = get().pobTreeGraph;
+    if (existing && (!treeVersion || existing.version === treeVersion)) {
+      return existing;
+    }
+    if (get().pobTreeLoading) return existing;
+    set({ pobTreeLoading: true });
+    try {
+      const graph = await window.poetoolkit.pobGetTreeGraph(treeVersion);
+      set({ pobTreeGraph: graph, pobTreeLoading: false });
+      return graph;
+    } catch (err) {
+      set({ pobTreeLoading: false });
+      get().showToast(
+        err instanceof Error ? err.message : 'Unable to load PoE 2 passive tree data.',
+        'warn',
+      );
+      return null;
+    }
+  },
+
+  pobCreateBuild: async (params) => {
+    set({ pobBusy: true });
+    try {
+      const res = await window.poetoolkit.pobCreateBuild(params);
+      set({
+        pobActiveBuild: res.doc,
+        pobActiveSummary: res.summary,
+        pobBuilds: res.builds,
+      });
+      get().showToast(`Created build "${res.doc.name}"`, 'success');
+    } catch (err) {
+      get().showToast(err instanceof Error ? err.message : 'Failed to create build.', 'warn');
+    } finally {
+      set({ pobBusy: false });
+    }
+  },
+
+  pobSaveBuild: async (doc, options) => {
+    set({ pobBusy: true });
+    try {
+      const res = await window.poetoolkit.pobSaveBuild(doc, options);
+      set({
+        pobActiveBuild: res.doc,
+        pobActiveSummary: res.summary,
+        pobBuilds: res.builds,
+      });
+      if (res.warnings?.length) {
+        get().showToast(res.warnings[0], 'warn');
+      }
+    } catch (err) {
+      get().showToast(err instanceof Error ? err.message : 'Failed to save build.', 'warn');
+    } finally {
+      set({ pobBusy: false });
+    }
+  },
+
+  pobSelectBuild: async (id) => {
+    set({ pobBusy: true });
+    try {
+      const res = await window.poetoolkit.pobSetActiveBuild(id);
+      set({
+        pobActiveBuild: res.doc,
+        pobActiveSummary: res.summary,
+        pobBuilds: res.builds,
+      });
+    } catch (err) {
+      get().showToast(err instanceof Error ? err.message : 'Failed to switch active build.', 'warn');
+    } finally {
+      set({ pobBusy: false });
+    }
+  },
+
+  pobCloneBuild: async (id, newName) => {
+    set({ pobBusy: true });
+    try {
+      const res = await window.poetoolkit.pobCloneBuild(id, newName);
+      set({
+        pobActiveBuild: res.doc,
+        pobActiveSummary: res.summary,
+        pobBuilds: res.builds,
+      });
+      get().showToast(`Cloned build "${res.doc.name}"`, 'success');
+    } catch (err) {
+      get().showToast(err instanceof Error ? err.message : 'Failed to clone build.', 'warn');
+    } finally {
+      set({ pobBusy: false });
+    }
+  },
+
+  pobDeleteBuild: async (id) => {
+    set({ pobBusy: true });
+    try {
+      const res = await window.poetoolkit.pobDeleteBuild(id);
+      set({
+        pobBuilds: res.builds,
+        pobActiveBuild: res.activeBuild,
+        pobActiveSummary: res.activeSummary,
+      });
+      get().showToast('Deleted saved build', 'info');
+    } catch (err) {
+      get().showToast(err instanceof Error ? err.message : 'Failed to delete build.', 'warn');
+    } finally {
+      set({ pobBusy: false });
+    }
+  },
+
+  pobImportBuild: async (params) => {
+    set({ pobBusy: true });
+    try {
+      const res = await window.poetoolkit.pobImportBuild(params);
+      set({
+        pobActiveBuild: res.doc,
+        pobActiveSummary: res.summary,
+        pobBuilds: res.builds,
+      });
+      get().showToast(
+        `Imported "${res.doc.name}" (Lv ${res.doc.level} ${res.doc.ascendancyName !== 'None' ? res.doc.ascendancyName : res.doc.className})`,
+        'success',
+      );
+      return true;
+    } catch (err) {
+      get().showToast(err instanceof Error ? err.message : 'Failed to import PoB build.', 'warn');
+      return false;
+    } finally {
+      set({ pobBusy: false });
+    }
+  },
+
+  pobImportBuildFile: async () => {
+    set({ pobBusy: true });
+    try {
+      const res = await window.poetoolkit.pobImportBuildFile();
+      if (!res) return false;
+      set({
+        pobActiveBuild: res.doc,
+        pobActiveSummary: res.summary,
+        pobBuilds: res.builds,
+      });
+      get().showToast(`Imported "${res.doc.name}" from XML file`, 'success');
+      return true;
+    } catch (err) {
+      get().showToast(err instanceof Error ? err.message : 'Failed to import XML file.', 'warn');
+      return false;
+    } finally {
+      set({ pobBusy: false });
+    }
+  },
+
+  pobExportBuild: async (buildId, format) => {
+    set({ pobBusy: true });
+    try {
+      const res = await window.poetoolkit.pobExportBuild({ buildId, format });
+      await window.poetoolkit.copyText(res.payload);
+      get().showToast(
+        format === 'pobbin'
+          ? `Uploaded & copied pobb.in link: ${res.payload}`
+          : format === 'xml'
+            ? 'Copied PoB 2 XML to clipboard'
+            : 'Copied PoB 2 share code to clipboard',
+        'success',
+      );
+      return res.payload;
+    } catch (err) {
+      get().showToast(err instanceof Error ? err.message : 'Failed to export build.', 'warn');
+      return null;
+    } finally {
+      set({ pobBusy: false });
+    }
+  },
+
+  pobExportBuildFile: async (buildId) => {
+    try {
+      const res = await window.poetoolkit.pobExportBuildFile(buildId);
+      if (res.ok) {
+        get().showToast('Saved PoB 2 XML build file', 'success');
+      } else if (!res.cancelled) {
+        get().showToast(res.error ?? 'Failed to save XML file.', 'warn');
+      }
+    } catch (err) {
+      get().showToast(err instanceof Error ? err.message : 'Failed to save XML file.', 'warn');
+    }
+  },
+
+  pobCalculateBuild: async (buildId) => {
+    set({ pobBusy: true });
+    try {
+      const res = await window.poetoolkit.pobCalculateBuild(buildId);
+      if (get().pobActiveBuild?.id === res.buildId) {
+        set({ pobActiveSummary: res.summary });
+      }
+    } catch (err) {
+      get().showToast(err instanceof Error ? err.message : 'Calculation failed.', 'warn');
+    } finally {
+      set({ pobBusy: false });
+    }
+  },
+
+  pobEquipItem: async (params) => {
+    set({ pobBusy: true });
+    try {
+      const res = await window.poetoolkit.pobEquipItem(params);
+      set({
+        pobActiveBuild: res.doc,
+        pobActiveSummary: res.summary,
+        pobBuilds: res.builds,
+      });
+      get().showToast(`Equipped item to ${params.slot}`, 'success');
+    } catch (err) {
+      get().showToast(err instanceof Error ? err.message : 'Failed to equip item.', 'warn');
+    } finally {
+      set({ pobBusy: false });
+    }
+  },
+
+  pobEquipClipboardItem: async (slot) => {
+    set({ pobBusy: true });
+    try {
+      const res = await window.poetoolkit.pobEquipClipboardItem({
+        buildId: get().pobActiveBuild?.id,
+        slot,
+      });
+      set({
+        pobActiveBuild: res.doc,
+        pobActiveSummary: res.summary,
+        pobBuilds: res.builds,
+      });
+      get().showToast(
+        slot ? `Equipped clipboard item into ${slot}` : 'Equipped clipboard item into build',
+        'success',
+      );
+    } catch (err) {
+      get().showToast(err instanceof Error ? err.message : 'Unable to equip clipboard item.', 'warn');
+    } finally {
+      set({ pobBusy: false });
+    }
+  },
+
+  pobUpdatePassives: async (params) => {
+    set({ pobBusy: true });
+    try {
+      const res = await window.poetoolkit.pobUpdatePassives(params);
+      set({
+        pobActiveBuild: res.doc,
+        pobActiveSummary: res.summary,
+        pobBuilds: res.builds,
+      });
+    } catch (err) {
+      get().showToast(err instanceof Error ? err.message : 'Failed to update passives.', 'warn');
+    } finally {
+      set({ pobBusy: false });
+    }
+  },
+
+  pobCheckRuntimeUpdate: async () => {
+    try {
+      const status = await window.poetoolkit.pobCheckRuntimeUpdate();
+      set({ pobRuntimeStatus: status });
+      if (status.updateStatus === 'update-available') {
+        get().showToast(`Upstream PathOfBuilding-PoE2 v${status.latestVersion} available!`, 'success');
+      } else if (status.updateStatus === 'up-to-date') {
+        get().showToast(`PoB-PoE2 runtime v${status.activeVersion} is up to date.`, 'info');
+      } else if (status.updateStatus === 'error') {
+        get().showToast(status.error ?? 'PoB runtime update check failed.', 'warn');
+      }
+    } catch (err) {
+      get().showToast(err instanceof Error ? err.message : 'PoB update check failed.', 'warn');
+    }
+  },
+
+  pobInstallRuntimeUpdate: async () => {
+    try {
+      const status = await window.poetoolkit.pobInstallRuntimeUpdate();
+      set({ pobRuntimeStatus: status, pobTreeGraph: null });
+      if (status.updateStatus === 'ready') {
+        get().showToast(
+          `Updated & verified PathOfBuilding-PoE2 v${status.activeVersion}!`,
+          'success',
+        );
+      } else if (status.updateStatus === 'error') {
+        get().showToast(status.error ?? 'PoB runtime update failed.', 'warn');
+      }
+    } catch (err) {
+      get().showToast(err instanceof Error ? err.message : 'PoB runtime update failed.', 'warn');
+    }
+  },
+
+  pobRollbackRuntime: async (version) => {
+    try {
+      const status = await window.poetoolkit.pobRollbackRuntime(version);
+      set({ pobRuntimeStatus: status, pobTreeGraph: null });
+      if (status.updateStatus === 'ready') {
+        get().showToast(`Switched PoB runtime to v${status.activeVersion}`, 'info');
+      } else if (status.updateStatus === 'error') {
+        get().showToast(status.error ?? 'Rollback failed.', 'warn');
+      }
+    } catch (err) {
+      get().showToast(err instanceof Error ? err.message : 'Rollback failed.', 'warn');
+    }
   },
 }));

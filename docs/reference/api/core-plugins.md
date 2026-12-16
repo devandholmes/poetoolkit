@@ -4,7 +4,7 @@
 
 The contracts every plugin implements ({js:obj}`PluginDefinition`), the runtime that hosts
 them ({js:obj}`PluginRegistry`), the coded errors it raises, hotkey and auto-open derivation,
-snapshot helpers, and the three built-in plugins. Start with {doc}`/guide/plugin-development` for a walkthrough.
+snapshot helpers, and the built-in plugins. Start with {doc}`/guide/plugin-development` for a walkthrough.
 
 ## Plugin contracts
 

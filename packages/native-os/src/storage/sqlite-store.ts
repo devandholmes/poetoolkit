@@ -9,10 +9,32 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import type { IndexedStashItem, StashIndexSource, StashSyncSnapshot } from '@poetoolkit/core';
+import {
+  PobBuildDocumentSchema,
+  type IndexedStashItem,
+  type PobBuildDocument,
+  type PobBuildSnapshotRecord,
+  type PobCalculationSummary,
+  type PobRuntimeVersionRecord,
+  type PobSavedBuildMeta,
+  type StashIndexSource,
+  type StashSyncSnapshot,
+} from '@poetoolkit/core';
 
 /** Schema version stored in the `meta` table; bump it when changing tables. */
-export const SQLITE_SCHEMA_VERSION = 1;
+export const SQLITE_SCHEMA_VERSION = 2;
+
+/** Full saved PoB build record returned by {@link LocalSqliteStore.getPobBuild}. */
+export interface StoredPobBuildRecord {
+  /** Validated build document. */
+  doc: PobBuildDocument;
+  /** Canonical `<PathOfBuilding2>` XML text. */
+  xmlText: string;
+  /** Whether this build is currently active for clipboard deltas and HUD guidance. */
+  isActive: boolean;
+  /** Most recently cached calculation summary, if available. */
+  summary: PobCalculationSummary | null;
+}
 
 /** Size and freshness statistics shown in Settings → Storage. */
 export interface LocalDatabaseStats {
@@ -22,6 +44,7 @@ export interface LocalDatabaseStats {
   stashTabCount: number;
   apiCacheCount: number;
   kvKeyCount: number;
+  pobBuildCount?: number;
   lastStashSyncMs: number | null;
   fileSizeBytes: number;
 }
@@ -48,6 +71,45 @@ interface StashItemRow {
   corrupted: number;
   searchable_text: string;
   price_text: string | null;
+}
+
+interface PobBuildRow {
+  id: string;
+  name: string;
+  class_name: string;
+  ascendancy_name: string;
+  level: number;
+  tree_version: string;
+  xml_text: string;
+  doc_json: string;
+  source_url: string | null;
+  is_active: number;
+  summary_json: string | null;
+  created_at_ms: number;
+  updated_at_ms: number;
+}
+
+interface PobSnapshotRow {
+  id: string;
+  build_id: string;
+  label: string;
+  level: number;
+  xml_text: string;
+  summary_json: string | null;
+  created_at_ms: number;
+}
+
+interface PobRuntimeVersionRow {
+  version: string;
+  tag_name: string;
+  archive_sha256: string;
+  manifest_sha256: string;
+  tree_version: string;
+  install_path: string;
+  smoke_passed: number;
+  is_active: number;
+  is_bundled: number;
+  installed_at_ms: number;
 }
 
 /**
@@ -136,6 +198,51 @@ export class LocalSqliteStore {
 
       CREATE INDEX IF NOT EXISTS idx_api_cache_expires
         ON api_cache (expires_at_ms);
+
+      CREATE TABLE IF NOT EXISTS pob_builds (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        class_name TEXT NOT NULL,
+        ascendancy_name TEXT NOT NULL,
+        level INTEGER NOT NULL,
+        tree_version TEXT NOT NULL,
+        xml_text TEXT NOT NULL,
+        doc_json TEXT NOT NULL,
+        source_url TEXT,
+        is_active INTEGER NOT NULL DEFAULT 0,
+        summary_json TEXT,
+        created_at_ms INTEGER NOT NULL,
+        updated_at_ms INTEGER NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_pob_builds_updated
+        ON pob_builds (updated_at_ms DESC);
+
+      CREATE TABLE IF NOT EXISTS pob_build_snapshots (
+        id TEXT PRIMARY KEY,
+        build_id TEXT NOT NULL,
+        label TEXT NOT NULL,
+        level INTEGER NOT NULL,
+        xml_text TEXT NOT NULL,
+        summary_json TEXT,
+        created_at_ms INTEGER NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_pob_snapshots_build
+        ON pob_build_snapshots (build_id, created_at_ms DESC);
+
+      CREATE TABLE IF NOT EXISTS pob_runtime_versions (
+        version TEXT PRIMARY KEY,
+        tag_name TEXT NOT NULL,
+        archive_sha256 TEXT NOT NULL,
+        manifest_sha256 TEXT NOT NULL,
+        tree_version TEXT NOT NULL,
+        install_path TEXT NOT NULL,
+        smoke_passed INTEGER NOT NULL DEFAULT 0,
+        is_active INTEGER NOT NULL DEFAULT 0,
+        is_bundled INTEGER NOT NULL DEFAULT 0,
+        installed_at_ms INTEGER NOT NULL
+      );
     `);
 
     this.db
@@ -415,6 +522,324 @@ export class LocalSqliteStore {
     }
   }
 
+  // ======================== PATH OF BUILDING (POE 2) ========================
+
+  /**
+   * Atomically saves or updates a PoB 2 build document and its XML representation.
+   * When `options.isActive` is `true` (or when no active build exists yet), marks this build active.
+   */
+  savePobBuild(
+    doc: PobBuildDocument,
+    xmlText: string,
+    options?: { isActive?: boolean; summary?: PobCalculationSummary | null },
+  ): void {
+    const activeSpec = doc.treeSpecs[doc.activeSpecIndex] ?? doc.treeSpecs[0];
+    const treeVersion = activeSpec?.treeVersion || '1_0';
+    const existing = this.db
+      .prepare('SELECT is_active, summary_json FROM pob_builds WHERE id = ?')
+      .get(doc.id) as { is_active: number; summary_json: string | null } | undefined;
+
+    const anyActiveRow = this.db
+      .prepare('SELECT COUNT(*) AS cnt FROM pob_builds WHERE is_active = 1')
+      .get() as { cnt: number };
+
+    const shouldBeActive =
+      options?.isActive !== undefined
+        ? options.isActive
+        : existing
+          ? existing.is_active === 1
+          : Number(anyActiveRow.cnt ?? 0) === 0;
+
+    const summaryJson =
+      options?.summary !== undefined
+        ? options.summary
+          ? JSON.stringify(options.summary)
+          : null
+        : (existing?.summary_json ?? null);
+
+    this.db.exec('BEGIN');
+    try {
+      if (shouldBeActive) {
+        this.db.exec('UPDATE pob_builds SET is_active = 0 WHERE is_active = 1;');
+      }
+      this.db
+        .prepare(
+          `INSERT OR REPLACE INTO pob_builds
+            (id, name, class_name, ascendancy_name, level, tree_version, xml_text, doc_json, source_url, is_active, summary_json, created_at_ms, updated_at_ms)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          doc.id,
+          doc.name,
+          doc.className,
+          doc.ascendancyName,
+          doc.level,
+          treeVersion,
+          xmlText,
+          JSON.stringify(doc),
+          doc.sourceUrl ?? null,
+          shouldBeActive ? 1 : 0,
+          summaryJson,
+          doc.createdAtMs,
+          doc.updatedAtMs,
+        );
+      this.db.exec('COMMIT');
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+  }
+
+  /** Loads one saved PoB 2 build by ID, or `null` when missing or corrupt. */
+  getPobBuild(id: string): StoredPobBuildRecord | null {
+    const row = this.db
+      .prepare('SELECT * FROM pob_builds WHERE id = ?')
+      .get(id) as PobBuildRow | undefined;
+    return row ? this.hydratePobBuildRow(row) : null;
+  }
+
+  /** Loads the currently active PoB 2 build (falling back to the most recently updated build). */
+  getActivePobBuild(): StoredPobBuildRecord | null {
+    const active = this.db
+      .prepare('SELECT * FROM pob_builds WHERE is_active = 1 ORDER BY updated_at_ms DESC LIMIT 1')
+      .get() as PobBuildRow | undefined;
+    if (active) return this.hydratePobBuildRow(active);
+
+    const latest = this.db
+      .prepare('SELECT * FROM pob_builds ORDER BY updated_at_ms DESC LIMIT 1')
+      .get() as PobBuildRow | undefined;
+    return latest ? this.hydratePobBuildRow(latest) : null;
+  }
+
+  /** Lists metadata for every saved PoB 2 build, active first then most recently updated. */
+  listPobBuilds(): PobSavedBuildMeta[] {
+    const rows = this.db
+      .prepare(
+        `SELECT id, name, class_name, ascendancy_name, level, tree_version, source_url, is_active, summary_json, created_at_ms, updated_at_ms
+         FROM pob_builds
+         ORDER BY is_active DESC, updated_at_ms DESC`,
+      )
+      .all() as unknown as Array<Omit<PobBuildRow, 'xml_text' | 'doc_json'>>;
+
+    return rows.map((row) => ({
+      id: row.id,
+      name: row.name,
+      className: row.class_name,
+      ascendancyName: row.ascendancy_name,
+      level: row.level,
+      treeVersion: row.tree_version,
+      sourceUrl: row.source_url ?? undefined,
+      isActive: row.is_active === 1,
+      summary: this.parseOptionalJson<PobCalculationSummary>(row.summary_json),
+      createdAtMs: row.created_at_ms,
+      updatedAtMs: row.updated_at_ms,
+    }));
+  }
+
+  /** Atomically marks one saved PoB 2 build active. Returns `false` when `id` does not exist. */
+  setActivePobBuild(id: string): boolean {
+    const exists = this.db.prepare('SELECT id FROM pob_builds WHERE id = ?').get(id);
+    if (!exists) return false;
+    this.db.exec('BEGIN');
+    try {
+      this.db.exec('UPDATE pob_builds SET is_active = 0 WHERE is_active = 1;');
+      this.db.prepare('UPDATE pob_builds SET is_active = 1 WHERE id = ?').run(id);
+      this.db.exec('COMMIT');
+      return true;
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+  }
+
+  /** Updates the cached calculation summary for a saved PoB 2 build. */
+  updatePobBuildSummary(id: string, summary: PobCalculationSummary): void {
+    this.db
+      .prepare('UPDATE pob_builds SET summary_json = ? WHERE id = ?')
+      .run(JSON.stringify(summary), id);
+  }
+
+  /** Deletes a saved PoB 2 build and all of its progression snapshots. */
+  deletePobBuild(id: string): void {
+    this.db.exec('BEGIN');
+    try {
+      this.db.prepare('DELETE FROM pob_build_snapshots WHERE build_id = ?').run(id);
+      this.db.prepare('DELETE FROM pob_builds WHERE id = ?').run(id);
+      const anyActive = this.db
+        .prepare('SELECT COUNT(*) AS cnt FROM pob_builds WHERE is_active = 1')
+        .get() as { cnt: number };
+      if (Number(anyActive.cnt ?? 0) === 0) {
+        const next = this.db
+          .prepare('SELECT id FROM pob_builds ORDER BY updated_at_ms DESC LIMIT 1')
+          .get() as { id: string } | undefined;
+        if (next) {
+          this.db.prepare('UPDATE pob_builds SET is_active = 1 WHERE id = ?').run(next.id);
+        }
+      }
+      this.db.exec('COMMIT');
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+  }
+
+  /** Stores a frozen build progression snapshot. */
+  savePobBuildSnapshot(snapshot: PobBuildSnapshotRecord): void {
+    this.db
+      .prepare(
+        `INSERT OR REPLACE INTO pob_build_snapshots
+          (id, build_id, label, level, xml_text, summary_json, created_at_ms)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        snapshot.id,
+        snapshot.buildId,
+        snapshot.label,
+        snapshot.level,
+        snapshot.xmlText,
+        snapshot.summary ? JSON.stringify(snapshot.summary) : null,
+        snapshot.createdAtMs,
+      );
+  }
+
+  /** Lists progression snapshots for a build, newest first. */
+  listPobBuildSnapshots(buildId: string): PobBuildSnapshotRecord[] {
+    const rows = this.db
+      .prepare(
+        'SELECT * FROM pob_build_snapshots WHERE build_id = ? ORDER BY created_at_ms DESC',
+      )
+      .all(buildId) as unknown as PobSnapshotRow[];
+
+    return rows.map((row) => ({
+      id: row.id,
+      buildId: row.build_id,
+      label: row.label,
+      level: row.level,
+      xmlText: row.xml_text,
+      summary: this.parseOptionalJson<PobCalculationSummary>(row.summary_json),
+      createdAtMs: row.created_at_ms,
+    }));
+  }
+
+  /** Deletes one build progression snapshot by ID. */
+  deletePobBuildSnapshot(id: string): void {
+    this.db.prepare('DELETE FROM pob_build_snapshots WHERE id = ?').run(id);
+  }
+
+  /** Records or updates an installed upstream `PathOfBuilding-PoE2` runtime version. */
+  upsertPobRuntimeVersion(record: PobRuntimeVersionRecord): void {
+    this.db.exec('BEGIN');
+    try {
+      if (record.isActive) {
+        this.db.exec('UPDATE pob_runtime_versions SET is_active = 0 WHERE is_active = 1;');
+      }
+      this.db
+        .prepare(
+          `INSERT OR REPLACE INTO pob_runtime_versions
+            (version, tag_name, archive_sha256, manifest_sha256, tree_version, install_path, smoke_passed, is_active, is_bundled, installed_at_ms)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          record.version,
+          record.tagName,
+          record.archiveSha256,
+          record.manifestSha256,
+          record.treeVersion,
+          record.installPath,
+          record.smokePassed ? 1 : 0,
+          record.isActive ? 1 : 0,
+          record.isBundled ? 1 : 0,
+          record.installedAtMs,
+        );
+      this.db.exec('COMMIT');
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+  }
+
+  /** Atomically switches the active PoB runtime version (for upgrades or rollback). */
+  setActivePobRuntimeVersion(version: string): boolean {
+    const exists = this.db
+      .prepare('SELECT version FROM pob_runtime_versions WHERE version = ?')
+      .get(version);
+    if (!exists) return false;
+    this.db.exec('BEGIN');
+    try {
+      this.db.exec('UPDATE pob_runtime_versions SET is_active = 0 WHERE is_active = 1;');
+      this.db
+        .prepare('UPDATE pob_runtime_versions SET is_active = 1 WHERE version = ?')
+        .run(version);
+      this.db.exec('COMMIT');
+      return true;
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+  }
+
+  /** Lists every installed PoB runtime version, active first then newest install. */
+  listPobRuntimeVersions(): PobRuntimeVersionRecord[] {
+    const rows = this.db
+      .prepare(
+        'SELECT * FROM pob_runtime_versions ORDER BY is_active DESC, installed_at_ms DESC',
+      )
+      .all() as unknown as PobRuntimeVersionRow[];
+    return rows.map((row) => this.hydratePobRuntimeRow(row));
+  }
+
+  /** Returns the currently active PoB runtime version record, or `null` when none is registered. */
+  getActivePobRuntimeVersion(): PobRuntimeVersionRecord | null {
+    const row = this.db
+      .prepare('SELECT * FROM pob_runtime_versions WHERE is_active = 1 LIMIT 1')
+      .get() as PobRuntimeVersionRow | undefined;
+    return row ? this.hydratePobRuntimeRow(row) : null;
+  }
+
+  /** Removes a PoB runtime version record by version string. */
+  deletePobRuntimeVersion(version: string): void {
+    this.db.prepare('DELETE FROM pob_runtime_versions WHERE version = ?').run(version);
+  }
+
+  private parseOptionalJson<T>(raw: string | null): T | null {
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw) as T;
+    } catch {
+      return null;
+    }
+  }
+
+  private hydratePobBuildRow(row: PobBuildRow): StoredPobBuildRecord | null {
+    try {
+      const parsed = PobBuildDocumentSchema.safeParse(JSON.parse(row.doc_json));
+      if (!parsed.success) return null;
+      return {
+        doc: parsed.data,
+        xmlText: row.xml_text,
+        isActive: row.is_active === 1,
+        summary: this.parseOptionalJson<PobCalculationSummary>(row.summary_json),
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  private hydratePobRuntimeRow(row: PobRuntimeVersionRow): PobRuntimeVersionRecord {
+    return {
+      version: row.version,
+      tagName: row.tag_name,
+      archiveSha256: row.archive_sha256,
+      manifestSha256: row.manifest_sha256,
+      treeVersion: row.tree_version,
+      installPath: row.install_path,
+      smokePassed: row.smoke_passed === 1,
+      isActive: row.is_active === 1,
+      isBundled: row.is_bundled === 1,
+      installedAtMs: row.installed_at_ms,
+    };
+  }
+
   // ======================== DIAGNOSTICS & LIFECYCLE ========================
 
   /** Computes size and freshness statistics. */
@@ -430,6 +855,9 @@ export class LocalSqliteStore {
       .get(Date.now()) as { cnt: number };
     const kvCountRow = this.db
       .prepare('SELECT COUNT(*) AS cnt FROM kv_state')
+      .get() as { cnt: number };
+    const pobCountRow = this.db
+      .prepare('SELECT COUNT(*) AS cnt FROM pob_builds')
       .get() as { cnt: number };
     const latestSyncRow = this.db
       .prepare('SELECT MAX(synced_at_ms) AS latest FROM stash_sync_meta')
@@ -451,6 +879,7 @@ export class LocalSqliteStore {
       stashTabCount: Number(tabCountRow.cnt ?? 0),
       apiCacheCount: Number(apiCountRow.cnt ?? 0),
       kvKeyCount: Number(kvCountRow.cnt ?? 0),
+      pobBuildCount: Number(pobCountRow.cnt ?? 0),
       lastStashSyncMs: latestSyncRow.latest ?? null,
       fileSizeBytes,
     };

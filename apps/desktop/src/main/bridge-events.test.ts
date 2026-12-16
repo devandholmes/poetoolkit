@@ -28,9 +28,14 @@ describe('subscribeBridgeEvents', () => {
     // Core cannot import native-os, so its PluginAutoOpenEventType is declared by hand. This
     // assignment stops type-checking if it names a type GameLogEvent does not have, which
     // would otherwise make an auto-open trigger silently never fire.
-    const autoOpenTypes: PluginAutoOpenEventType[] = ['zone-entered', 'vendor-interaction', 'whisper'];
+    const autoOpenTypes: PluginAutoOpenEventType[] = [
+      'zone-entered',
+      'vendor-interaction',
+      'whisper',
+      'level-up',
+    ];
     const gameLogTypes: GameLogEvent['type'][] = autoOpenTypes;
-    expect(gameLogTypes).toHaveLength(3);
+    expect(gameLogTypes).toHaveLength(4);
   });
 
   it('forwards overlay status and game-log events, tracking the current zone', async () => {
@@ -83,5 +88,23 @@ describe('subscribeBridgeEvents', () => {
     t.emitGameLog(vendorDialogue);
     expect(t.ctx.state.currentZone).toBe('Hideout');
     expect(t.sent()).toEqual([]);
+  });
+
+  it('tracks character level-up events and notifies PobService', async () => {
+    await setup();
+    const levelEvent: GameLogEvent = {
+      type: 'level-up',
+      characterName: 'ArrowQueen',
+      className: 'Deadeye',
+      level: 47,
+      timestamp: '2026/12/15 10:05:00',
+    };
+    t.emitGameLog(levelEvent);
+    expect(t.ctx.state.characterLevel).toMatchObject({
+      characterName: 'ArrowQueen',
+      className: 'Deadeye',
+      level: 47,
+    });
+    expect(t.services.pob.handleLevelUp).toHaveBeenCalledWith(levelEvent);
   });
 });

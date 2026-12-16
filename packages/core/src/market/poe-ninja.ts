@@ -16,6 +16,8 @@ export interface FetchResponseLike {
   json(): Promise<unknown>;
   /** Reads the body as text. */
   text(): Promise<string>;
+  /** Optional binary body reader used for verified archive downloads (for example PoB runtime updates). */
+  arrayBuffer?(): Promise<ArrayBuffer>;
 }
 
 /** Minimal `fetch` signature injected into every network service in `@poetoolkit/core`. */

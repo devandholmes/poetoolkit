@@ -124,6 +124,13 @@ export async function handleHotkeyAction(
     };
   } else if (action === 'openSettings') {
     payload = { action, activeModule: 'settings', anchorPoint };
+  } else if (action === 'pobTreeOverlay' && requiredPluginId) {
+    payload = {
+      action,
+      activeModule: requiredPluginId as ToolModuleId,
+      openPobTreeOverlay: true,
+      anchorPoint,
+    };
   } else if (requiredPluginId) {
     // Any other plugin-owned hotkey opens that plugin's panel (its manifest id is its module id).
     payload = { action, activeModule: requiredPluginId as ToolModuleId, anchorPoint };

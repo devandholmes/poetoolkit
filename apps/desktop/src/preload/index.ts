@@ -7,6 +7,9 @@ import type {
   OverlayPanelId,
   PanelLayoutConfig,
   PluginRuntimeSnapshot,
+  PobBuildDocument,
+  PobItemDeltaResult,
+  PobRuntimeStatus,
   SavedRegexPreset,
   StashRailCalibration,
   StashSearchConfig,
@@ -17,6 +20,12 @@ import type { GameLogEvent, OverlayMode, OverlayStatus } from '@poetoolkit/nativ
 import type {
   HotkeyTriggeredEvent,
   LeagueSyncPayload,
+  PobActiveBuildChangedPayload,
+  PobCreateBuildRequest,
+  PobEquipItemRequest,
+  PobExportBuildRequest,
+  PobImportBuildRequest,
+  PobUpdatePassivesRequest,
   PoeToolkitDesktopApi,
   StashAccountDetectedPayload,
   TradeSearchRequest,
@@ -104,6 +113,48 @@ const api: PoeToolkitDesktopApi = {
   copyText: (text: string) => ipcRenderer.invoke('actions:copyText', text),
   pickClientLogFile: () => ipcRenderer.invoke('system:pickClientLogFile'),
 
+  pobGetRuntimeStatus: () => ipcRenderer.invoke('pob:getRuntimeStatus'),
+  pobCheckRuntimeUpdate: () => ipcRenderer.invoke('pob:checkRuntimeUpdate'),
+  pobInstallRuntimeUpdate: () => ipcRenderer.invoke('pob:installRuntimeUpdate'),
+  pobRollbackRuntime: (version: string) => ipcRenderer.invoke('pob:rollbackRuntime', version),
+  pobListBuilds: () => ipcRenderer.invoke('pob:listBuilds'),
+  pobGetBuild: (id: string) => ipcRenderer.invoke('pob:getBuild', id),
+  pobGetActiveBuild: () => ipcRenderer.invoke('pob:getActiveBuild'),
+  pobCreateBuild: (params?: PobCreateBuildRequest) => ipcRenderer.invoke('pob:createBuild', params),
+  pobSaveBuild: (
+    doc: PobBuildDocument,
+    options?: { setActive?: boolean; recalculate?: boolean },
+  ) => ipcRenderer.invoke('pob:saveBuild', doc, options),
+  pobCloneBuild: (id: string, newName?: string) => ipcRenderer.invoke('pob:cloneBuild', id, newName),
+  pobDeleteBuild: (id: string) => ipcRenderer.invoke('pob:deleteBuild', id),
+  pobSetActiveBuild: (id: string) => ipcRenderer.invoke('pob:setActiveBuild', id),
+  pobImportBuild: (params: PobImportBuildRequest) => ipcRenderer.invoke('pob:importBuild', params),
+  pobImportBuildFile: () => ipcRenderer.invoke('pob:importBuildFile'),
+  pobExportBuild: (params: PobExportBuildRequest) => ipcRenderer.invoke('pob:exportBuild', params),
+  pobExportBuildFile: (buildId: string) => ipcRenderer.invoke('pob:exportBuildFile', buildId),
+  pobSaveSnapshot: (buildId: string, label?: string) =>
+    ipcRenderer.invoke('pob:saveSnapshot', buildId, label),
+  pobListSnapshots: (buildId: string) => ipcRenderer.invoke('pob:listSnapshots', buildId),
+  pobRestoreSnapshot: (buildId: string, snapshotId: string) =>
+    ipcRenderer.invoke('pob:restoreSnapshot', buildId, snapshotId),
+  pobDeleteSnapshot: (snapshotId: string) => ipcRenderer.invoke('pob:deleteSnapshot', snapshotId),
+  pobCalculateBuild: (buildId?: string) => ipcRenderer.invoke('pob:calculateBuild', buildId),
+  pobEquipItem: (params: PobEquipItemRequest) => ipcRenderer.invoke('pob:equipItem', params),
+  pobEquipClipboardItem: (params?: { buildId?: string; slot?: string }) =>
+    ipcRenderer.invoke('pob:equipClipboardItem', params),
+  pobUpdatePassives: (params: PobUpdatePassivesRequest) =>
+    ipcRenderer.invoke('pob:updatePassives', params),
+  pobEvaluateItemDelta: (params: { buildId?: string; rawItemText: string; slot?: string }) =>
+    ipcRenderer.invoke('pob:evaluateItemDelta', params),
+  pobEvaluateNodeDelta: (params: {
+    buildId?: string;
+    nodeId: number;
+    nodeName: string;
+    action: 'allocate' | 'refund';
+    pathNodeIds: number[];
+  }) => ipcRenderer.invoke('pob:evaluateNodeDelta', params),
+  pobGetTreeGraph: (treeVersion?: string) => ipcRenderer.invoke('pob:getTreeGraph', treeVersion),
+
   onOverlayStatus: (cb: (status: OverlayStatus) => void) => {
     const listener = (_ev: Electron.IpcRendererEvent, status: OverlayStatus) => cb(status);
     ipcRenderer.on('event:overlayStatus', listener);
@@ -145,6 +196,24 @@ const api: PoeToolkitDesktopApi = {
       cb(plugins);
     ipcRenderer.on('event:pluginsChanged', listener);
     return () => ipcRenderer.off('event:pluginsChanged', listener);
+  },
+  onPobItemDelta: (cb: (delta: PobItemDeltaResult) => void) => {
+    const listener = (_ev: Electron.IpcRendererEvent, delta: PobItemDeltaResult) => cb(delta);
+    ipcRenderer.on('event:pobItemDelta', listener);
+    return () => ipcRenderer.off('event:pobItemDelta', listener);
+  },
+  onPobRuntimeStatus: (cb: (status: PobRuntimeStatus) => void) => {
+    const listener = (_ev: Electron.IpcRendererEvent, status: PobRuntimeStatus) => cb(status);
+    ipcRenderer.on('event:pobRuntimeStatus', listener);
+    return () => ipcRenderer.off('event:pobRuntimeStatus', listener);
+  },
+  onPobActiveBuildChanged: (cb: (payload: PobActiveBuildChangedPayload) => void) => {
+    const listener = (
+      _ev: Electron.IpcRendererEvent,
+      payload: PobActiveBuildChangedPayload,
+    ) => cb(payload);
+    ipcRenderer.on('event:pobActiveBuildChanged', listener);
+    return () => ipcRenderer.off('event:pobActiveBuildChanged', listener);
   },
 };
 

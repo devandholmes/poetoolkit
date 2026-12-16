@@ -1,0 +1,843 @@
+/**
+ * Main-process Path of Building (PoE 2) orchestration service:
+ *
+ * - Owns the isolated headless Lua 5.2.4 worker ({@link IPobLuaEngine}) and the upstream
+ *   GitHub auto-updater ({@link PobRuntimeUpdater}).
+ * - Persists builds, snapshots, and cached tree graphs in `LocalSqliteStore`.
+ * - Handles full bidirectional import/export (share codes, XML, `pobb.in`), item equips,
+ *   passive tree edits, live calculations, and node/item upgrade deltas.
+ * - Runs a strictly ToS-compliant, non-blocking clipboard observer for native `Ctrl+C` /
+ *   `Ctrl+Alt+C` item copies while ignoring synthetic captures.
+ *
+ * @module
+ */
+import crypto from 'node:crypto';
+import zlib from 'node:zlib';
+import {
+  createBlankPobBuild,
+  decodePobShareCode,
+  encodePobShareCode,
+  equipItemOnBuildDocument,
+  normalizeClipboardItemForPob,
+  parsePobbInUrl,
+  parsePobXml,
+  PobBuildDocumentSchema,
+  prepareClipboardItemForPob,
+  serializePobXml,
+  type DebugLogLevel,
+  type DebugLogScope,
+  type FetchLike,
+  type PobAttributeChoice,
+  type PobBuildDocument,
+  type PobBuildSnapshotRecord,
+  type PobCalculationSummary,
+  type PobItemDeltaResult,
+  type PobNodeDeltaResult,
+  type PobPluginConfig,
+  type PobRuntimeStatus,
+  type PobRuntimeVersionRecord,
+  type PobSavedBuildMeta,
+  type PobTreeGraph,
+  type PobZlibCodec,
+} from '@poetoolkit/core';
+import type { LocalSqliteStore, StoredPobBuildRecord } from '@poetoolkit/native-os';
+import type {
+  PobActiveBuildChangedPayload,
+  PobBuildExportResult,
+  PobBuildMutationResult,
+} from '../ipc-contract.js';
+import { PobLuaWorkerEngine, type IPobLuaEngine } from '../pob/pob-engine.js';
+import { fetchPobbInShareCode, uploadToPobbIn } from '../pob/pob-pobbin.js';
+import { PobRuntimeUpdater } from '../pob/pob-updater.js';
+
+export type { PobActiveBuildChangedPayload, PobBuildExportResult, PobBuildMutationResult };
+
+const POB_UPDATE_CHECK_TTL_MS = 12 * 60 * 60 * 1000;
+const POB_TREE_CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const CLIPBOARD_POLL_MS = 250;
+
+const NODE_ZLIB_CODEC: PobZlibCodec = {
+  deflate: (data: Uint8Array) => new Uint8Array(zlib.deflateSync(Buffer.from(data))),
+  inflate: (data: Uint8Array) => new Uint8Array(zlib.inflateSync(Buffer.from(data))),
+};
+
+/** Optional host callbacks and test hooks injected into {@link PobService}. */
+export interface PobServiceCallbacks {
+  /** Called whenever runtime or auto-updater state changes. */
+  onRuntimeStatus: (status: PobRuntimeStatus) => void;
+  /** Called when a clipboard item upgrade delta finishes calculating. */
+  onItemDelta: (delta: PobItemDeltaResult) => void;
+  /** Called when the active build or build list mutates. */
+  onActiveBuildChanged: (payload: PobActiveBuildChangedPayload) => void;
+  /** Reads plain text from the OS clipboard (defaults to empty string when omitted). */
+  readClipboardText?: () => string;
+  /** Returns `true` while PoEToolkit itself is driving synthetic clipboard capture. */
+  isSyntheticClipboardActive?: () => boolean;
+  /** Returns `true` when clipboard auto-compare should inspect user copies. */
+  shouldObserveClipboard?: () => boolean;
+  /** Structured dev logger callback. */
+  log?: (level: DebugLogLevel, scope: DebugLogScope, event: string, meta?: Record<string, unknown>) => void;
+  /** Injectable Lua worker engine (used by unit tests). */
+  engine?: IPobLuaEngine;
+  /** Optional override for bundled offline fallback path (used by tests). */
+  bundledFallbackOverride?: { zipPath: string; metaPath?: string } | null;
+  /** Enables verbose worker diagnostics. */
+  debug?: boolean;
+}
+
+/**
+ * Coordinates the headless upstream `PathOfBuilding-PoE2` Lua worker, auto-updater, SQLite
+ * build store, import/export codec, and non-blocking clipboard upgrade delta observer.
+ */
+export class PobService {
+  private readonly engine: IPobLuaEngine;
+  private readonly updater: PobRuntimeUpdater;
+  private clipboardTimer: ReturnType<typeof setInterval> | null = null;
+  private lastClipboardHash = '';
+  private clipboardEvalInFlight = false;
+  private pendingClipboardText: string | null = null;
+  private disposed = false;
+
+  constructor(
+    private readonly userDataDir: string,
+    private readonly localDb: LocalSqliteStore,
+    private readonly fetcher: FetchLike,
+    private readonly getConfig: () => PobPluginConfig,
+    private readonly isPluginEnabled: () => boolean,
+    private readonly callbacks: PobServiceCallbacks,
+  ) {
+    this.engine = callbacks.engine ?? new PobLuaWorkerEngine(Boolean(callbacks.debug));
+    this.updater = new PobRuntimeUpdater(
+      this.userDataDir,
+      this.localDb,
+      this.fetcher,
+      this.engine,
+      () => this.getConfig().upstreamRepo,
+      (status) => this.callbacks.onRuntimeStatus(status),
+      callbacks.bundledFallbackOverride,
+    );
+  }
+
+  /** Returns the current upstream PoB runtime and updater status snapshot. */
+  getRuntimeStatus(): PobRuntimeStatus {
+    return this.updater.getStatus();
+  }
+
+  /**
+   * Ensures an extracted upstream PoB runtime exists on disk and starts the headless Lua worker
+   * against it.
+   */
+  async ensureEngineReady(): Promise<PobRuntimeVersionRecord> {
+    if (!this.isPluginEnabled()) {
+      throw new Error('Path of Building plugin is disabled.');
+    }
+    const active = this.updater.ensureActiveRuntimeInstalled();
+    if (!active) {
+      throw new Error(
+        'No PathOfBuilding-PoE2 runtime is installed. Check for updates in Settings → Path of Building.',
+      );
+    }
+
+    if (this.engine.getWorkerState() !== 'ready') {
+      this.callbacks.log?.('info', 'POB', 'worker:starting', {
+        version: active.version,
+        treeVersion: active.treeVersion,
+        isBundled: active.isBundled,
+      });
+      this.callbacks.onRuntimeStatus(this.updater.getStatus());
+      await this.engine.ensureStarted(active.installPath, active.version);
+      this.callbacks.onRuntimeStatus(this.updater.getStatus());
+      this.callbacks.log?.('info', 'POB', 'worker:ready', {
+        version: active.version,
+        treeVersion: active.treeVersion,
+      });
+    }
+    return active;
+  }
+
+  /**
+   * Runs non-blocking startup maintenance: ensures the offline fallback archive is extracted,
+   * synchronizes the clipboard observer, and runs the throttled GitHub Releases check when enabled.
+   */
+  async runStartupMaintenance(): Promise<void> {
+    if (this.disposed || !this.isPluginEnabled()) return;
+
+    try {
+      this.updater.ensureActiveRuntimeInstalled();
+      this.callbacks.onRuntimeStatus(this.updater.getStatus());
+    } catch (err) {
+      this.callbacks.log?.('warn', 'POB', 'fallback:extract:error', {
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+
+    this.syncClipboardObserver();
+
+    const cfg = this.getConfig();
+    if (cfg.autoCheckRuntimeUpdates && !this.localDb.getCachedApi('pob:runtime:lastCheck')) {
+      try {
+        const status = await this.updater.checkForUpdates();
+        this.localDb.setCachedApi(
+          'pob:runtime:lastCheck',
+          'pob',
+          { checkedAtMs: Date.now(), status: status.updateStatus },
+          POB_UPDATE_CHECK_TTL_MS,
+        );
+        if (cfg.autoInstallRuntimeUpdates && status.updateStatus === 'update-available') {
+          await this.installRuntimeUpdate();
+        }
+      } catch (err) {
+        this.callbacks.log?.('warn', 'POB', 'runtime:startup-check:error', {
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+  }
+
+  /**
+   * Reacts immediately to enabling, disabling, or reconfiguring the `pob` plugin: disabling stops
+   * the clipboard observer and terminates the Lua worker immediately; enabling syncs the clipboard
+   * observer with the latest config.
+   */
+  syncRuntimeWithPluginState(): void {
+    const enabled = this.isPluginEnabled();
+    if (!enabled) {
+      const hadWorker = this.engine.getWorkerState() !== 'stopped';
+      this.stopClipboardObserver();
+      this.engine.dispose();
+      if (hadWorker) {
+        this.callbacks.log?.('info', 'POB', 'plugin:disabled:disposed-worker');
+      }
+      this.callbacks.onRuntimeStatus(this.updater.getStatus());
+      return;
+    }
+    this.syncClipboardObserver();
+  }
+
+  /** @deprecated Alias kept for callers toggling enablement directly. */
+  onPluginStateChanged(enabled: boolean): void {
+    if (!enabled) {
+      this.stopClipboardObserver();
+      this.engine.dispose();
+      this.callbacks.onRuntimeStatus(this.updater.getStatus());
+      this.callbacks.log?.('info', 'POB', 'plugin:disabled:disposed-worker');
+      return;
+    }
+    this.syncClipboardObserver();
+    this.callbacks.onRuntimeStatus(this.updater.getStatus());
+  }
+
+  /** Starts or stops the clipboard observer to match the current plugin config and enablement. */
+  syncClipboardObserver(): void {
+    if (this.disposed || !this.isPluginEnabled() || !this.getConfig().autoCompareClipboardItems) {
+      this.stopClipboardObserver();
+      return;
+    }
+    if (this.clipboardTimer) return;
+
+    // Seed hash from current clipboard so pre-existing clipboard text does not trigger a popup at startup
+    const initialText = this.safeReadClipboard();
+    this.lastClipboardHash = initialText ? this.sha256(initialText) : '';
+
+    this.clipboardTimer = setInterval(() => {
+      this.pollClipboardOnce();
+    }, CLIPBOARD_POLL_MS);
+  }
+
+  /** Checks GitHub Releases for a newer tagged `PathOfBuilding-PoE2` release. */
+  async checkRuntimeUpdate(): Promise<PobRuntimeStatus> {
+    const status = await this.updater.checkForUpdates();
+    this.localDb.setCachedApi(
+      'pob:runtime:lastCheck',
+      'pob',
+      { checkedAtMs: Date.now(), status: status.updateStatus },
+      POB_UPDATE_CHECK_TTL_MS,
+    );
+    return status;
+  }
+
+  /** Downloads, smoke-verifies, and atomically activates the latest upstream PoB release. */
+  async installRuntimeUpdate(): Promise<PobRuntimeStatus> {
+    const prevVersion = this.updater.getStatus().activeVersion;
+    const status = await this.updater.installLatestUpdate();
+    if (status.activeVersion && status.activeVersion !== prevVersion) {
+      this.localDb.clearApiCache('pob-tree');
+    }
+    return status;
+  }
+
+  /** Switches the active PoB runtime back to another installed version and reloads the worker. */
+  async rollbackRuntime(version: string): Promise<PobRuntimeStatus> {
+    const status = await this.updater.rollbackToVersion(version);
+    this.localDb.clearApiCache('pob-tree');
+    return status;
+  }
+
+  // ======================== BUILD CRUD & SNAPSHOTS ========================
+
+  /** Lists metadata for all saved PoB 2 builds. */
+  listBuilds(): PobSavedBuildMeta[] {
+    return this.localDb.listPobBuilds();
+  }
+
+  /** Loads one saved PoB 2 build by ID, or `null` when not found. */
+  getBuild(id: string): StoredPobBuildRecord | null {
+    return this.localDb.getPobBuild(id);
+  }
+
+  /** Loads the active PoB 2 build, or `null` when no builds exist yet. */
+  getActiveBuild(): StoredPobBuildRecord | null {
+    return this.localDb.getActivePobBuild();
+  }
+
+  /** Creates a fresh blank PoB 2 build, persists it to SQLite, and calculates its baseline stats. */
+  async createBuild(params: {
+    name?: string;
+    className?: string;
+    ascendancyName?: string;
+    classId?: number;
+    level?: number;
+    treeVersion?: string;
+    startNodeId?: number;
+    activate?: boolean;
+  }): Promise<PobBuildMutationResult> {
+    const activeRuntime = this.updater.ensureActiveRuntimeInstalled();
+    const treeVersion = params.treeVersion || activeRuntime?.treeVersion || '1_0';
+    const doc = createBlankPobBuild({
+      id: `pob_${crypto.randomUUID().slice(0, 12)}`,
+      name: params.name,
+      className: params.className,
+      ascendancyName: params.ascendancyName,
+      classId: params.classId,
+      level: params.level,
+      treeVersion,
+      startNodeId: params.startNodeId,
+    });
+    return this.saveBuild(doc, { setActive: params.activate ?? true, recalculate: true });
+  }
+
+  /** Validates, serializes, and persists a build document, optionally recalculating its stats. */
+  async saveBuild(
+    inputDoc: PobBuildDocument,
+    options?: { setActive?: boolean; recalculate?: boolean },
+  ): Promise<PobBuildMutationResult> {
+    const parsed = PobBuildDocumentSchema.parse({
+      ...inputDoc,
+      updatedAtMs: Date.now(),
+      createdAtMs: inputDoc.createdAtMs || Date.now(),
+    });
+    const xml = serializePobXml(parsed);
+    this.localDb.savePobBuild(parsed, xml, { isActive: options?.setActive });
+
+    let summary: PobCalculationSummary | null = null;
+    const warnings: string[] = [];
+    if (options?.recalculate !== false) {
+      try {
+        await this.ensureEngineReady();
+        summary = await this.engine.calculateBuild(xml);
+        this.localDb.updatePobBuildSummary(parsed.id, summary);
+      } catch (err) {
+        warnings.push(err instanceof Error ? err.message : 'Build calculation deferred.');
+      }
+    } else {
+      summary = this.localDb.getPobBuild(parsed.id)?.summary ?? null;
+    }
+
+    const builds = this.localDb.listPobBuilds();
+    this.emitActiveBuildSnapshot(builds);
+    return { doc: parsed, summary, builds, warnings: warnings.length > 0 ? warnings : undefined };
+  }
+
+  /** Duplicates an existing saved build under a new ID and name. */
+  async cloneBuild(id: string, newName?: string): Promise<PobBuildMutationResult> {
+    const existing = this.localDb.getPobBuild(id);
+    if (!existing) {
+      throw new Error(`Build "${id}" was not found.`);
+    }
+    const now = Date.now();
+    const cloned: PobBuildDocument = {
+      ...existing.doc,
+      id: `pob_${crypto.randomUUID().slice(0, 12)}`,
+      name: (newName?.trim() || `${existing.doc.name} (Copy)`).slice(0, 120),
+      createdAtMs: now,
+      updatedAtMs: now,
+    };
+    return this.saveBuild(cloned, { setActive: true, recalculate: true });
+  }
+
+  /** Deletes a saved build and all of its progression snapshots. */
+  deleteBuild(id: string): {
+    builds: PobSavedBuildMeta[];
+    activeBuild: PobBuildDocument | null;
+    activeSummary: PobCalculationSummary | null;
+  } {
+    this.localDb.deletePobBuild(id);
+    const builds = this.localDb.listPobBuilds();
+    const active = this.localDb.getActivePobBuild();
+    this.emitActiveBuildSnapshot(builds);
+    return {
+      builds,
+      activeBuild: active?.doc ?? null,
+      activeSummary: active?.summary ?? null,
+    };
+  }
+
+  /** Sets a saved build as the active build used for clipboard deltas and HUD guidance. */
+  async setActiveBuild(id: string): Promise<PobBuildMutationResult> {
+    if (!this.localDb.setActivePobBuild(id)) {
+      throw new Error(`Build "${id}" was not found.`);
+    }
+    const rec = this.localDb.getPobBuild(id)!;
+    let summary = rec.summary;
+    const warnings: string[] = [];
+    if (!summary) {
+      try {
+        await this.ensureEngineReady();
+        summary = await this.engine.calculateBuild(rec.xmlText);
+        this.localDb.updatePobBuildSummary(rec.doc.id, summary);
+      } catch (err) {
+        warnings.push(err instanceof Error ? err.message : 'Unable to calculate active build.');
+      }
+    }
+    const builds = this.localDb.listPobBuilds();
+    this.emitActiveBuildSnapshot(builds);
+    return {
+      doc: rec.doc,
+      summary,
+      builds,
+      warnings: warnings.length > 0 ? warnings : undefined,
+    };
+  }
+
+  /**
+   * Imports a PoB 2 build from a share code, raw `<PathOfBuilding2>` XML, or `pobb.in` share URL,
+   * persists it to SQLite, and runs a full upstream Lua calculation.
+   */
+  async importBuild(params: {
+    mode: 'code' | 'xml' | 'pobbin';
+    input: string;
+    name?: string;
+    activate?: boolean;
+  }): Promise<PobBuildMutationResult> {
+    const trimmed = params.input.trim();
+    if (!trimmed) {
+      throw new Error('Paste a PoB 2 share code, XML document, or pobb.in link to import.');
+    }
+
+    let xmlText: string;
+    let sourceUrl: string | undefined;
+
+    const detectedPobbIn = parsePobbInUrl(trimmed);
+    if (params.mode === 'pobbin' || detectedPobbIn) {
+      const fetched = await fetchPobbInShareCode(trimmed, this.fetcher);
+      sourceUrl = fetched.canonicalUrl;
+      xmlText = fetched.shareCode.startsWith('<')
+        ? fetched.shareCode
+        : decodePobShareCode(fetched.shareCode, NODE_ZLIB_CODEC);
+    } else if (params.mode === 'xml' || trimmed.startsWith('<')) {
+      xmlText = trimmed;
+    } else {
+      xmlText = decodePobShareCode(trimmed, NODE_ZLIB_CODEC);
+    }
+
+    const doc = parsePobXml(xmlText, {
+      id: `pob_${crypto.randomUUID().slice(0, 12)}`,
+      name: params.name?.trim() || undefined,
+      sourceUrl,
+    });
+
+    this.callbacks.log?.('info', 'POB', 'build:imported', {
+      mode: detectedPobbIn ? 'pobbin' : params.mode,
+      className: doc.className,
+      ascendancyName: doc.ascendancyName,
+      level: doc.level,
+      items: doc.items.length,
+      skills: doc.skillGroups.length,
+    });
+
+    return this.saveBuild(doc, { setActive: params.activate ?? true, recalculate: true });
+  }
+
+  /** Exports a saved PoB 2 build as a share code, formatted `<PathOfBuilding2>` XML, or `pobb.in` URL. */
+  async exportBuild(params: {
+    buildId: string;
+    format: 'code' | 'xml' | 'pobbin';
+  }): Promise<PobBuildExportResult> {
+    const rec = this.localDb.getPobBuild(params.buildId);
+    if (!rec) {
+      throw new Error(`Build "${params.buildId}" was not found.`);
+    }
+    const xml = serializePobXml(rec.doc);
+    if (params.format === 'xml') {
+      return { format: 'xml', payload: xml };
+    }
+    const shareCode = encodePobShareCode(xml, NODE_ZLIB_CODEC);
+    if (params.format === 'code') {
+      return { format: 'code', payload: shareCode };
+    }
+    const uploaded = await uploadToPobbIn(shareCode, this.fetcher);
+    return { format: 'pobbin', payload: uploaded.url, url: uploaded.url };
+  }
+
+  /** Freezes the current build state into `pob_build_snapshots`. */
+  saveSnapshot(buildId: string, label?: string): PobBuildSnapshotRecord {
+    const rec = this.localDb.getPobBuild(buildId);
+    if (!rec) {
+      throw new Error(`Build "${buildId}" was not found.`);
+    }
+    const snapshot: PobBuildSnapshotRecord = {
+      id: `snap_${crypto.randomUUID().slice(0, 12)}`,
+      buildId: rec.doc.id,
+      label: (label?.trim() || `Level ${rec.doc.level} Snapshot`).slice(0, 80),
+      level: rec.doc.level,
+      xmlText: serializePobXml(rec.doc),
+      summary: rec.summary ?? null,
+      createdAtMs: Date.now(),
+    };
+    this.localDb.savePobBuildSnapshot(snapshot);
+    return snapshot;
+  }
+
+  /** Lists progression snapshots for a saved build, newest first. */
+  listSnapshots(buildId: string): PobBuildSnapshotRecord[] {
+    return this.localDb.listPobBuildSnapshots(buildId);
+  }
+
+  /** Restores a frozen snapshot back onto the parent build and recalculates it. */
+  async restoreSnapshot(buildId: string, snapshotId: string): Promise<PobBuildMutationResult> {
+    const existing = this.localDb.getPobBuild(buildId);
+    if (!existing) {
+      throw new Error(`Build "${buildId}" was not found.`);
+    }
+    const snap = this.localDb.listPobBuildSnapshots(buildId).find((s) => s.id === snapshotId);
+    if (!snap) {
+      throw new Error(`Snapshot "${snapshotId}" was not found.`);
+    }
+    const restored = parsePobXml(snap.xmlText, {
+      id: existing.doc.id,
+      name: existing.doc.name,
+      sourceUrl: existing.doc.sourceUrl,
+    });
+    restored.createdAtMs = existing.doc.createdAtMs;
+    return this.saveBuild(restored, { setActive: existing.isActive, recalculate: true });
+  }
+
+  /** Deletes one build progression snapshot by ID. */
+  deleteSnapshot(snapshotId: string): void {
+    this.localDb.deletePobBuildSnapshot(snapshotId);
+  }
+
+  // ======================== CALCULATIONS & BUILD EDITS ========================
+
+  /** Runs an upstream Lua calculation for a saved build (defaults to the active build). */
+  async calculateBuild(buildId?: string): Promise<{ buildId: string; summary: PobCalculationSummary }> {
+    const rec = buildId ? this.localDb.getPobBuild(buildId) : this.localDb.getActivePobBuild();
+    if (!rec) {
+      throw new Error('No PoB build found to calculate.');
+    }
+    await this.ensureEngineReady();
+    const xml = serializePobXml(rec.doc);
+    const summary = await this.engine.calculateBuild(xml);
+    this.localDb.updatePobBuildSummary(rec.doc.id, summary);
+    const builds = this.localDb.listPobBuilds();
+    this.emitActiveBuildSnapshot(builds);
+    return { buildId: rec.doc.id, summary };
+  }
+
+  /** Equips a copied in-game item (or raw PoB item text) into a build slot and recalculates. */
+  async equipItem(params: {
+    buildId?: string;
+    slot: string;
+    rawOrPobItemText: string;
+    name?: string;
+    baseType?: string;
+    rarity?: string;
+    itemClass?: string;
+  }): Promise<PobBuildMutationResult> {
+    const rec = params.buildId
+      ? this.localDb.getPobBuild(params.buildId)
+      : this.localDb.getActivePobBuild();
+    if (!rec) {
+      throw new Error('No active PoB build found. Create or import a build first.');
+    }
+    const cleanedText = normalizeClipboardItemForPob(params.rawOrPobItemText);
+    const { doc } = equipItemOnBuildDocument(rec.doc, {
+      slot: params.slot,
+      pobItemText: cleanedText || params.rawOrPobItemText,
+      name: params.name,
+      baseType: params.baseType,
+      rarity: params.rarity,
+      itemClass: params.itemClass,
+    });
+    return this.saveBuild(doc, { setActive: rec.isActive, recalculate: true });
+  }
+
+  /** Updates passive tree allocations, planned queue, weapon-set nodes, or character metadata. */
+  async updatePassives(params: {
+    buildId?: string;
+    specIndex?: number;
+    allocatedNodes?: number[];
+    plannedNodes?: number[];
+    weaponSet1Nodes?: number[];
+    weaponSet2Nodes?: number[];
+    attributeChoices?: Record<string, PobAttributeChoice>;
+    classId?: number;
+    ascendClassId?: number;
+    className?: string;
+    ascendancyName?: string;
+    level?: number;
+  }): Promise<PobBuildMutationResult> {
+    const rec = params.buildId
+      ? this.localDb.getPobBuild(params.buildId)
+      : this.localDb.getActivePobBuild();
+    if (!rec) {
+      throw new Error('No active PoB build found.');
+    }
+
+    const specIdx = params.specIndex ?? rec.doc.activeSpecIndex;
+    const specs =
+      rec.doc.treeSpecs.length > 0
+        ? rec.doc.treeSpecs.map((s) => ({ ...s }))
+        : [
+            {
+              title: 'Default',
+              treeVersion: this.updater.getStatus().activeTreeVersion ?? '1_0',
+              classId: 0,
+              ascendClassId: 0,
+              nodes: [],
+              plannedNodes: [],
+              weaponSet1Nodes: [],
+              weaponSet2Nodes: [],
+              sockets: {},
+              attributeChoices: {},
+            },
+          ];
+
+    const targetIdx = Math.max(0, Math.min(specIdx, specs.length - 1));
+    const currentSpec = specs[targetIdx];
+    const nextNodes = params.allocatedNodes
+      ? Array.from(new Set(params.allocatedNodes.filter((n) => Number.isInteger(n) && n >= 0)))
+      : currentSpec.nodes;
+    const allocatedSet = new Set(nextNodes);
+    const nextPlanned = params.plannedNodes
+      ? Array.from(new Set(params.plannedNodes.filter((n) => Number.isInteger(n) && n >= 0)))
+      : currentSpec.plannedNodes.filter((n) => !allocatedSet.has(n));
+
+    specs[targetIdx] = {
+      ...currentSpec,
+      nodes: nextNodes,
+      plannedNodes: nextPlanned,
+      weaponSet1Nodes: params.weaponSet1Nodes ?? currentSpec.weaponSet1Nodes,
+      weaponSet2Nodes: params.weaponSet2Nodes ?? currentSpec.weaponSet2Nodes,
+      attributeChoices: params.attributeChoices ?? currentSpec.attributeChoices,
+      classId: params.classId ?? currentSpec.classId,
+      ascendClassId: params.ascendClassId ?? currentSpec.ascendClassId,
+    };
+
+    const nextDoc: PobBuildDocument = {
+      ...rec.doc,
+      activeSpecIndex: targetIdx,
+      className: params.className ?? rec.doc.className,
+      ascendancyName: params.ascendancyName ?? rec.doc.ascendancyName,
+      level: params.level ?? rec.doc.level,
+      treeSpecs: specs,
+    };
+
+    return this.saveBuild(nextDoc, { setActive: rec.isActive, recalculate: true });
+  }
+
+  /**
+   * Evaluates a copied in-game PoE 2 item against the active (or specified) PoB build and returns
+   * exact DPS, EHP, Spirit, attribute, and resistance deltas per candidate slot.
+   */
+  async evaluateItemDelta(params: {
+    buildId?: string;
+    rawItemText: string;
+    slot?: string;
+  }): Promise<PobItemDeltaResult | null> {
+    const rec = params.buildId
+      ? this.localDb.getPobBuild(params.buildId)
+      : this.localDb.getActivePobBuild();
+    if (!rec) return null;
+
+    const prepared = prepareClipboardItemForPob(params.rawItemText);
+    if (!prepared) return null;
+
+    const candidateSlots = params.slot ? [params.slot] : prepared.candidateSlots;
+    await this.ensureEngineReady();
+    const buildXml = serializePobXml(rec.doc);
+
+    const { comparisons, bestSlot } = await this.engine.evaluateItemDelta({
+      buildXml,
+      pobItemText: prepared.pobItemText,
+      candidateSlots,
+      itemName: prepared.parsed.name,
+      itemBaseType: prepared.parsed.baseType,
+      itemRarity: prepared.parsed.rarity,
+      itemClass: prepared.parsed.itemClass,
+    });
+
+    if (comparisons.length === 0) return null;
+
+    return {
+      buildId: rec.doc.id,
+      buildName: rec.doc.name,
+      itemName: prepared.parsed.name,
+      itemBaseType: prepared.parsed.baseType,
+      itemRarity: prepared.parsed.rarity,
+      itemClass: prepared.parsed.itemClass,
+      itemRawText: params.rawItemText,
+      pobItemText: prepared.pobItemText,
+      candidateSlots,
+      comparisons,
+      bestSlot,
+      computedAtMs: Date.now(),
+    };
+  }
+
+  /** Evaluates the exact stat delta of allocating or refunding passive tree node(s) on a build. */
+  async evaluateNodeDelta(params: {
+    buildId?: string;
+    nodeId: number;
+    nodeName: string;
+    action: 'allocate' | 'refund';
+    pathNodeIds: number[];
+  }): Promise<PobNodeDeltaResult> {
+    const rec = params.buildId
+      ? this.localDb.getPobBuild(params.buildId)
+      : this.localDb.getActivePobBuild();
+    if (!rec) {
+      throw new Error('No active PoB build found.');
+    }
+    await this.ensureEngineReady();
+    return this.engine.evaluateNodeDelta({
+      buildXml: serializePobXml(rec.doc),
+      nodeId: params.nodeId,
+      nodeName: params.nodeName,
+      action: params.action,
+      pathNodeIds: params.pathNodeIds,
+    });
+  }
+
+  /**
+   * Returns the resolved upstream PoE 2 passive skill tree graph, serving from the SQLite
+   * `api_cache` when available and exporting from the headless Lua worker on first miss.
+   */
+  async getTreeGraph(treeVersion?: string): Promise<PobTreeGraph> {
+    const active = this.updater.ensureActiveRuntimeInstalled();
+    if (!active) {
+      throw new Error('No PathOfBuilding-PoE2 runtime is installed.');
+    }
+    const targetVersion = treeVersion || active.treeVersion || '1_0';
+    const cacheKey = `pob:tree:${active.version}:${targetVersion}`;
+    const cached = this.localDb.getCachedApi<PobTreeGraph>(cacheKey);
+    if (cached && Array.isArray(cached.nodes) && cached.nodes.length > 0) {
+      return cached;
+    }
+
+    await this.ensureEngineReady();
+    const graph = await this.engine.getTreeGraph(targetVersion);
+    if (graph.nodes.length > 0) {
+      this.localDb.setCachedApi(cacheKey, 'pob-tree', graph, POB_TREE_CACHE_TTL_MS);
+    }
+    return graph;
+  }
+
+  /** Records a `Client.txt` level-up event in dev logs for progression guidance telemetry. */
+  handleLevelUp(event: { characterName: string; className: string; level: number }): void {
+    this.callbacks.log?.('info', 'POB', 'gamelog:level-up', {
+      className: event.className,
+      level: event.level,
+    });
+  }
+
+  /** Stops the clipboard observer and terminates the headless Lua worker. */
+  dispose(): void {
+    this.disposed = true;
+    this.stopClipboardObserver();
+    this.engine.dispose();
+  }
+
+  // ======================== CLIPBOARD OBSERVER ========================
+
+  private stopClipboardObserver(): void {
+    if (this.clipboardTimer) {
+      clearInterval(this.clipboardTimer);
+      this.clipboardTimer = null;
+    }
+    this.pendingClipboardText = null;
+  }
+
+  private safeReadClipboard(): string {
+    try {
+      return this.callbacks.readClipboardText?.() ?? '';
+    } catch {
+      return '';
+    }
+  }
+
+  private sha256(text: string): string {
+    return crypto.createHash('sha256').update(text).digest('hex');
+  }
+
+  private pollClipboardOnce(): void {
+    if (this.disposed || !this.isPluginEnabled() || !this.getConfig().autoCompareClipboardItems) {
+      return;
+    }
+    if (this.callbacks.isSyntheticClipboardActive?.()) return;
+    if (this.callbacks.shouldObserveClipboard && !this.callbacks.shouldObserveClipboard()) return;
+
+    const text = this.safeReadClipboard();
+    if (!text || text.length < 24 || text.length > 16_384) return;
+
+    const hash = this.sha256(text);
+    if (hash === this.lastClipboardHash) return;
+    this.lastClipboardHash = hash;
+
+    // Fast filter before parsing: PoE 2 item tooltips always contain "Item Class:" or "Rarity:"
+    if (!text.includes('Item Class:') && !text.includes('Rarity:')) return;
+    if (!this.localDb.getActivePobBuild()) return;
+
+    if (this.clipboardEvalInFlight) {
+      this.pendingClipboardText = text;
+      return;
+    }
+
+    void this.runClipboardDelta(text);
+  }
+
+  private async runClipboardDelta(rawText: string): Promise<void> {
+    this.clipboardEvalInFlight = true;
+    try {
+      const result = await this.evaluateItemDelta({ rawItemText: rawText });
+      if (result && !this.disposed && this.isPluginEnabled()) {
+        this.callbacks.log?.('info', 'POB', 'clipboard:delta:computed', {
+          itemClass: result.itemClass,
+          bestSlot: result.bestSlot,
+          slots: result.candidateSlots.length,
+        });
+        this.callbacks.onItemDelta(result);
+      }
+    } catch (err) {
+      this.callbacks.log?.('warn', 'POB', 'clipboard:delta:error', {
+        error: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      this.clipboardEvalInFlight = false;
+      const queued = this.pendingClipboardText;
+      this.pendingClipboardText = null;
+      if (queued && !this.disposed && this.isPluginEnabled()) {
+        void this.runClipboardDelta(queued);
+      }
+    }
+  }
+
+  private emitActiveBuildSnapshot(builds: PobSavedBuildMeta[]): void {
+    const active = this.localDb.getActivePobBuild();
+    this.callbacks.onActiveBuildChanged({
+      build: active?.doc ?? null,
+      summary: active?.summary ?? null,
+      builds,
+    });
+  }
+}

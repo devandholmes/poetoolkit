@@ -34,6 +34,23 @@ describe('parseClientLogLine', () => {
     });
   });
 
+  it('parses PoE 2 character level-up lines', () => {
+    const line =
+      '2026/12/14 19:04:12 2316999111 d14 [INFO Client 7124] : Kael (Sorceress) is now level 38';
+    expect(parseClientLogLine(line)).toEqual({
+      type: 'level-up',
+      timestamp: '2026/12/14 19:04:12',
+      characterName: 'Kael',
+      className: 'Sorceress',
+      level: 38,
+    });
+    expect(
+      parseClientLogLine(
+        '2026/12/14 19:04:12 2316999111 d14 [INFO Client 7124] : Kael (Sorceress) is now level 999',
+      ),
+    ).toBeNull();
+  });
+
   it('ignores non-event engine log lines', () => {
     expect(
       parseClientLogLine('2026/12/14 18:25:00 100 a1 [DEBUG Client 7124] Shader cache warmed'),

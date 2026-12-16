@@ -25,8 +25,12 @@ import type {
 } from '@poetoolkit/native-os';
 import { DEFAULT_LEAGUES } from './constants.js';
 import type { DesktopDebugLoggerHandle } from './debug-logger.js';
+import type { CharacterLevelState } from './ipc-contract.js';
 import type { JsonSettingsStore } from './settings-store.js';
+import type { PobService } from './services/pob.js';
 import type { DesktopUpdateManager } from './updater.js';
+
+export type { CharacterLevelState };
 
 /** Network services Main constructs on Electron `net.fetch`. */
 export interface MainServices {
@@ -40,12 +44,16 @@ export interface MainServices {
   wiki: Poe2WikiClient;
   /** GitHub Releases update checks, downloads, and installs. */
   updater: DesktopUpdateManager;
+  /** Headless Path of Building (PoE 2) calculator, build store, updater, and clipboard observer. */
+  pob: PobService;
 }
 
 /** Mutable runtime state shared by the Main-process modules and sent in `app:getInitialState`. */
 export interface MainRuntimeState {
   /** Zone from the last `zone-entered` `Client.txt` event, or `null` before the first one. */
   currentZone: string | null;
+  /** Character level from the last `level-up` `Client.txt` event, or `null` before the first one. */
+  characterLevel: CharacterLevelState | null;
   /** League IDs offered in the league picker (live, cached, or {@link DEFAULT_LEAGUES}). */
   availableLeagues: string[];
   /** Result of the last league auto-detection. */
@@ -63,6 +71,7 @@ export interface MainRuntimeState {
 export function createMainRuntimeState(): MainRuntimeState {
   return {
     currentZone: null,
+    characterLevel: null,
     availableLeagues: [...DEFAULT_LEAGUES],
     leagueDetection: {
       league: DEFAULT_LEAGUES[0],

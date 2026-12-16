@@ -45,13 +45,23 @@ export function buildTrayMenuTemplate(
 ): MenuItemConstructorOptions[] {
   const pluginEntries: MenuItemConstructorOptions[] = [];
   for (const { manifest } of ctx.registry.listSnapshots()) {
+    const enabled = ctx.registry.isEnabled(manifest.id);
     const action = manifest.hotkeyAction;
-    if (!action) continue;
-    pluginEntries.push({
-      label: manifest.trayLabel ?? manifest.name,
-      enabled: ctx.registry.isEnabled(manifest.id),
-      click: () => dispatch(action),
-    });
+    if (action) {
+      pluginEntries.push({
+        label: manifest.trayLabel ?? manifest.name,
+        enabled,
+        click: () => dispatch(action),
+      });
+    }
+    for (const secondary of manifest.secondaryHotkeys ?? []) {
+      if (!secondary.trayLabel) continue;
+      pluginEntries.push({
+        label: secondary.trayLabel,
+        enabled,
+        click: () => dispatch(secondary.action),
+      });
+    }
   }
 
   return [

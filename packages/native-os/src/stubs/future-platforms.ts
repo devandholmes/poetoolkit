@@ -179,6 +179,11 @@ export class BasicGlobalShortcutInputAdapter implements IInputHookAdapter {
     return { ok: true };
   }
 
+  /** Always `false` on stub platforms without synthetic key injection. */
+  isSyntheticClipboardActive(): boolean {
+    return false;
+  }
+
   dispose(): void {
     this.globalShortcut?.unregisterAll();
   }

@@ -19,8 +19,8 @@ export const HOST_HOTKEY_ACTIONS: readonly HostHotkeyAction[] = ['toggleOverlayM
  * {@link PluginRuntimeSnapshot} satisfy it.
  */
 export interface PluginHotkeyOwner {
-  /** The plugin's manifest; only `id` and `hotkeyAction` are read. */
-  readonly manifest: Pick<PluginManifest, 'id' | 'hotkeyAction'>;
+  /** The plugin's manifest; `id`, `hotkeyAction`, and optional `secondaryHotkeys` are read. */
+  readonly manifest: Pick<PluginManifest, 'id' | 'hotkeyAction' | 'secondaryHotkeys'>;
   /** Live enabled state. When absent the plugin is treated as enabled. */
   readonly enabled?: boolean;
 }
@@ -50,6 +50,7 @@ export function findPluginByHotkeyAction<T extends PluginHotkeyOwner>(
 ): T | undefined {
   for (const plugin of plugins) {
     if (plugin.manifest.hotkeyAction === action) return plugin;
+    if (plugin.manifest.secondaryHotkeys?.some((h) => h.action === action)) return plugin;
   }
   return undefined;
 }
@@ -79,9 +80,18 @@ export function resolveHotkeyBindings(
 ): ResolvedHotkeyBinding[] {
   const bindings: ResolvedHotkeyBinding[] = [];
   for (const plugin of plugins) {
+    if (plugin.enabled === false) continue;
     const action = plugin.manifest.hotkeyAction;
-    if (!action || plugin.enabled === false) continue;
-    bindings.push({ action, accelerator: hotkeys[action], pluginId: plugin.manifest.id });
+    if (action) {
+      bindings.push({ action, accelerator: hotkeys[action], pluginId: plugin.manifest.id });
+    }
+    for (const extra of plugin.manifest.secondaryHotkeys ?? []) {
+      bindings.push({
+        action: extra.action,
+        accelerator: hotkeys[extra.action],
+        pluginId: plugin.manifest.id,
+      });
+    }
   }
   for (const action of HOST_HOTKEY_ACTIONS) {
     bindings.push({ action, accelerator: hotkeys[action] });

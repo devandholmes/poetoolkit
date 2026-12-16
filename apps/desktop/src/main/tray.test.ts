@@ -27,14 +27,24 @@ describe('tray menu', () => {
       'Price Check',
       'Stash & Vendor Regex',
       'Wiki, Boss & Guide Search',
+      'Path of Building (PoE 2)',
+      'PoB Passive Tree Overlay',
       'separator',
       'Check for Updates',
       'Quit PoEToolkit',
     ]);
-    expect(template.slice(3, 6).map((item) => item.enabled)).toEqual([true, false, true]);
+    expect(template.slice(3, 8).map((item) => item.enabled)).toEqual([
+      true,
+      false,
+      true,
+      true,
+      true,
+    ]);
 
     click(template[4]);
     expect(dispatch).toHaveBeenCalledWith('regexBuilder');
+    click(template[7]);
+    expect(dispatch).toHaveBeenCalledWith('pobTreeOverlay');
     click(template[1]);
     expect(dispatch).toHaveBeenCalledWith('openSettings');
   });
@@ -44,9 +54,9 @@ describe('tray menu', () => {
     const template = buildTrayMenuTemplate(t.ctx, vi.fn());
     click(template[0]);
     expect(t.overlayStatus.mode).toBe('interactive');
-    click(template[7]);
+    click(template[9]);
     expect(t.services.updater.checkForUpdates).toHaveBeenCalledTimes(1);
-    click(template[8]);
+    click(template[10]);
     expect(app.quit).toHaveBeenCalled();
   });
 

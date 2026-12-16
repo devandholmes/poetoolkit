@@ -19,6 +19,9 @@ const TIMESTAMP_PREFIX_RE = /^(\d{4}\/\d{2}\/\d{2}\s+\d{2}:\d{2}:\d{2})\s+/;
 const WHISPER_RE =
   /^(\d{4}\/\d{2}\/\d{2}\s+\d{2}:\d{2}:\d{2})\s+\d+\s+[0-9a-f]+\s+\[INFO Client \d+\]\s*@(From|To)\s+(?:<[^>]+>\s+)?([^:]+):\s*(.+)$/i;
 
+const LEVEL_UP_RE =
+  /^(\d{4}\/\d{2}\/\d{2}\s+\d{2}:\d{2}:\d{2})\s+\d+\s+[0-9a-f]+\s+\[INFO Client \d+\]\s*:\s*(.+?)\s+\(([^)]+)\)\s+is now level\s+(\d+)\.?$/i;
+
 /**
  * Pure parser for a single Path of Exile 2 `Client.txt` log line.
  */
@@ -57,6 +60,20 @@ export function parseClientLogLine(line: string): GameLogEvent | null {
       player: whisperMatch[3].trim(),
       message: whisperMatch[4].trim(),
     };
+  }
+
+  const levelMatch = trimmed.match(LEVEL_UP_RE);
+  if (levelMatch) {
+    const level = Number(levelMatch[4]);
+    if (Number.isInteger(level) && level >= 1 && level <= 100) {
+      return {
+        type: 'level-up',
+        timestamp: levelMatch[1],
+        characterName: levelMatch[2].trim(),
+        className: levelMatch[3].trim(),
+        level,
+      };
+    }
   }
 
   const vendorNpc = detectPoE2VendorNpcFromLogLine(trimmed);
@@ -179,12 +196,15 @@ export class IncrementalClientLogWatcher implements IGameLogWatcher {
       const { bytesRead } = await handle.read(buffer, 0, length, offset);
       const chunk = buffer.subarray(0, bytesRead).toString('utf8');
       let latestBootstrapZone: GameLogEvent | null = null;
+      let latestBootstrapLevelUp: GameLogEvent | null = null;
       for (const line of chunk.split(/\r?\n/)) {
         const parsed = parseClientLogLine(line);
         if (!parsed) continue;
         if (isBootstrap) {
           if (parsed.type === 'zone-entered') {
             latestBootstrapZone = parsed;
+          } else if (parsed.type === 'level-up') {
+            latestBootstrapLevelUp = parsed;
           }
           continue;
         }
@@ -192,6 +212,9 @@ export class IncrementalClientLogWatcher implements IGameLogWatcher {
       }
       if (latestBootstrapZone) {
         this.emit(latestBootstrapZone);
+      }
+      if (latestBootstrapLevelUp) {
+        this.emit(latestBootstrapLevelUp);
       }
     } finally {
       await handle.close();

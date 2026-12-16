@@ -23,5 +23,6 @@ export const electronNetFetch: FetchLike = async (url, init) => {
     },
     json: () => response.json(),
     text: () => response.text(),
+    arrayBuffer: () => response.arrayBuffer(),
   };
 };

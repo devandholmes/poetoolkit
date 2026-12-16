@@ -28,7 +28,7 @@ export const ipcMain = {
 /** Mock of `electron.clipboard`. */
 export const clipboard = { writeText: vi.fn(), readText: vi.fn(() => '') };
 /** Mock of `electron.dialog`. */
-export const dialog = { showOpenDialog: vi.fn() };
+export const dialog = { showOpenDialog: vi.fn(), showSaveDialog: vi.fn() };
 /** Mock of `electron.shell`. */
 export const shell = { openExternal: vi.fn() };
 /** Mock of `electron.app` (unpackaged). */

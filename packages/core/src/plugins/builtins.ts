@@ -12,6 +12,7 @@ import { z } from 'zod';
 import { POETOOLKIT_VERSION } from '../version.js';
 import type { DebugLogger } from '../logging/debug-logger.js';
 import { definePlugin } from './define.js';
+import { POB_PLUGIN } from './pob.js';
 import { PluginRegistry } from './registry.js';
 import type { AnyPluginDefinition, PluginManifest } from './types.js';
 
@@ -190,6 +191,7 @@ export const BUILTIN_PLUGINS: ReadonlyArray<AnyPluginDefinition> = [
   PRICE_CHECK_PLUGIN,
   REGEX_SEARCH_PLUGIN,
   WIKI_LOOKUP_PLUGIN,
+  POB_PLUGIN,
 ];
 
 /**

@@ -96,6 +96,12 @@ export interface RendererPluginDescriptor<TConfig = Record<string, unknown>> {
    * `stashCalibrating` to `false`, so disabling the plugin ends calibration.
    */
   CalibrationOverlayComponent?: ComponentType;
+  /**
+   * Optional full-viewport interactive overlay surface (example: the translucent PoB Passive Tree
+   * Overlay), mounted while the store's `pobTreeOverlayOpen` flag ({@link ToolkitState}) is `true`
+   * and the plugin is enabled.
+   */
+  FullViewportOverlayComponent?: ComponentType;
 }
 
 /**

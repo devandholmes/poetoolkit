@@ -37,13 +37,22 @@ describe('built-in plugin wiring', () => {
   it('binds each plugin hotkey to a schema key whose default matches the manifest', () => {
     const owners = new Map<string, string>();
     for (const { manifest } of BUILTIN_PLUGINS) {
-      if (!manifest.hotkeyAction) continue;
-      expect(owners.has(manifest.hotkeyAction), `${manifest.hotkeyAction} owned twice`).toBe(false);
-      owners.set(manifest.hotkeyAction, manifest.id);
-      expect(HOST_HOTKEY_ACTIONS).not.toContain(manifest.hotkeyAction);
-      expect(manifest.defaultHotkey, `${manifest.id}: defaultHotkey`).toBe(
-        hotkeyDefaults[manifest.hotkeyAction],
-      );
+      if (manifest.hotkeyAction) {
+        expect(owners.has(manifest.hotkeyAction), `${manifest.hotkeyAction} owned twice`).toBe(false);
+        owners.set(manifest.hotkeyAction, manifest.id);
+        expect(HOST_HOTKEY_ACTIONS).not.toContain(manifest.hotkeyAction);
+        expect(manifest.defaultHotkey, `${manifest.id}: defaultHotkey`).toBe(
+          hotkeyDefaults[manifest.hotkeyAction],
+        );
+      }
+      for (const extra of manifest.secondaryHotkeys ?? []) {
+        expect(owners.has(extra.action), `${extra.action} owned twice`).toBe(false);
+        owners.set(extra.action, manifest.id);
+        expect(HOST_HOTKEY_ACTIONS).not.toContain(extra.action);
+        expect(extra.defaultHotkey, `${manifest.id}:${extra.action}: defaultHotkey`).toBe(
+          hotkeyDefaults[extra.action],
+        );
+      }
     }
     // Every non-host hotkey in the schema has an owner
     const pluginActions = Object.keys(hotkeyDefaults).filter(

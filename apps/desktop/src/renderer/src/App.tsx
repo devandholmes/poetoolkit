@@ -28,12 +28,14 @@ export function App() {
     availableLeagues,
     currentZone,
     stashCalibrating,
+    pobTreeOverlayOpen,
     updateState,
     toast,
     initialize,
     setActiveTab,
     setPluginEnabled,
     setStashCalibrating,
+    setPobTreeOverlayOpen,
     updateSettings,
     dismissOverlayToGame,
   } = useToolkitStore();
@@ -46,6 +48,13 @@ export function App() {
   useEffect(() => {
     const onKeyDown = (ev: KeyboardEvent) => {
       if (ev.key === 'Escape') {
+        if (pobTreeOverlayOpen) {
+          setPobTreeOverlayOpen(false);
+          if (overlayStatus.gameAttached && overlayStatus.mode === 'interactive') {
+            void dismissOverlayToGame();
+          }
+          return;
+        }
         if (stashCalibrating) {
           setStashCalibrating(false);
           return;
@@ -58,9 +67,11 @@ export function App() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
+    pobTreeOverlayOpen,
     stashCalibrating,
     overlayStatus.gameAttached,
     overlayStatus.mode,
+    setPobTreeOverlayOpen,
     setStashCalibrating,
     dismissOverlayToGame,
   ]);
@@ -80,6 +91,14 @@ export function App() {
   useEffect(() => {
     if (stashCalibrating && !CalibrationOverlay) setStashCalibrating(false);
   }, [stashCalibrating, CalibrationOverlay, setStashCalibrating]);
+
+  // Full-viewport overlay (e.g. PoB translucent Passive Tree Overlay)
+  const fullOverlayPlugin =
+    enabledPlugins.find((desc) => desc.FullViewportOverlayComponent) ?? null;
+  const FullViewportOverlay = fullOverlayPlugin?.FullViewportOverlayComponent ?? null;
+  useEffect(() => {
+    if (pobTreeOverlayOpen && !FullViewportOverlay) setPobTreeOverlayOpen(false);
+  }, [pobTreeOverlayOpen, FullViewportOverlay, setPobTreeOverlayOpen]);
 
   const activePlugin = enabledPlugins.find((p) => p.id === activeTab) ?? null;
 
@@ -152,11 +171,19 @@ export function App() {
     return (
       <div
         onClick={() => {
-          if (!stashCalibrating) void dismissOverlayToGame();
+          if (!stashCalibrating && !pobTreeOverlayOpen) void dismissOverlayToGame();
         }}
         className="relative h-full w-full bg-transparent"
       >
-        {stashCalibrating && calibrationPlugin && CalibrationOverlay ? (
+        {pobTreeOverlayOpen && fullOverlayPlugin && FullViewportOverlay ? (
+          <PluginErrorBoundary
+            pluginId={fullOverlayPlugin.id}
+            pluginName={fullOverlayPlugin.overlayTitle}
+            onDisablePlugin={(id) => void setPluginEnabled(id, false)}
+          >
+            <FullViewportOverlay />
+          </PluginErrorBoundary>
+        ) : stashCalibrating && calibrationPlugin && CalibrationOverlay ? (
           <PluginErrorBoundary
             pluginId={calibrationPlugin.id}
             pluginName={calibrationPlugin.overlayTitle}
@@ -413,6 +440,16 @@ export function App() {
             onDisablePlugin={(id) => void setPluginEnabled(id, false)}
           >
             <CalibrationOverlay />
+          </PluginErrorBoundary>
+        )}
+
+        {pobTreeOverlayOpen && fullOverlayPlugin && FullViewportOverlay && (
+          <PluginErrorBoundary
+            pluginId={fullOverlayPlugin.id}
+            pluginName={fullOverlayPlugin.overlayTitle}
+            onDisablePlugin={(id) => void setPluginEnabled(id, false)}
+          >
+            <FullViewportOverlay />
           </PluginErrorBoundary>
         )}
       </div>

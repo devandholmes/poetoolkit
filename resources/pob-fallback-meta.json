@@ -1,0 +1,22 @@
+{
+  "repo": "PathOfBuildingCommunity/PathOfBuilding-PoE2",
+  "version": "0.26.0",
+  "tagName": "v0.26.0",
+  "publishedAt": "2026-12-14T08:13:52Z",
+  "upstreamArchiveSha256": "354626afd612093e69c0e88918ef573da7713354bda711b85058b5f11166e782",
+  "manifestSha256": "fceb61a548b96287d635e44a02e3fda55abd738f762c686127f204ca0c5bcb93",
+  "treeVersions": [
+    "0_1",
+    "0_2",
+    "0_3",
+    "0_4",
+    "0_5",
+    "1_0"
+  ],
+  "latestTreeVersion": "1_0",
+  "fileCount": 1286,
+  "uncompressedBytes": 47945205,
+  "syncedAtIso": "2026-12-16T04:17:23.158Z",
+  "bundledZipSha256": "bd232210463f8292e2e58e27b65b327b4bd56a0bd2271c766a56cbc38be46ffc",
+  "compressedBytes": 6552084
+}

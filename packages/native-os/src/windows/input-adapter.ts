@@ -395,6 +395,11 @@ export class WindowsInputHookAdapter implements IInputHookAdapter {
     }
   }
 
+  /** Returns `true` while synthetic copy/paste key sequences are modifying the clipboard. */
+  isSyntheticClipboardActive(): boolean {
+    return this.isInjecting;
+  }
+
   dispose(): void {
     try {
       if (this.uiohook) {

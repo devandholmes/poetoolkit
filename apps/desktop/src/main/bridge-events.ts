@@ -70,6 +70,14 @@ export function subscribeBridgeEvents(ctx: MainContext): void {
     ctx.log('info', 'GAMELOG', event.type, event as unknown as Record<string, unknown>);
     if (event.type === 'zone-entered') {
       ctx.state.currentZone = event.zoneName;
+    } else if (event.type === 'level-up') {
+      ctx.state.characterLevel = {
+        characterName: event.characterName,
+        className: event.className,
+        level: event.level,
+        updatedAtMs: Date.now(),
+      };
+      ctx.services.pob.handleLevelUp(event);
     }
     const mainWindow = ctx.getMainWindow();
     if (mainWindow && !mainWindow.isDestroyed()) {
