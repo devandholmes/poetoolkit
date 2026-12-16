@@ -41,9 +41,25 @@ function PobSettingsTab({
     pobCheckRuntimeUpdate,
     pobInstallRuntimeUpdate,
     pobRollbackRuntime,
+    showToast,
   } = useToolkitStore();
 
   const [repoDraft, setRepoDraft] = useState(config.upstreamRepo);
+  const art = pobRuntimeStatus.artReport;
+
+  // The full report (issue codes, samples, fix hints) is meant to be pasted to a maintainer or an
+  // AI agent together with docs/guide/pob-upkeep.md.
+  const copyArtReport = async () => {
+    const report = await window.poetoolkit.pobGetArtReport().catch(() => null);
+    if (!report) {
+      showToast('No artwork report yet: open the passive tree once to generate it.', 'info');
+      return;
+    }
+    await window.poetoolkit.copyText(
+      `PoEToolkit passive tree artwork report (runbook: docs/guide/pob-upkeep.md)\n\n${JSON.stringify(report, null, 2)}`,
+    );
+    showToast('Copied the artwork report to the clipboard', 'success');
+  };
   const isBusy =
     pobRuntimeStatus.updateStatus === 'checking' ||
     pobRuntimeStatus.updateStatus === 'downloading' ||
@@ -163,6 +179,37 @@ function PobSettingsTab({
             {pobRuntimeStatus.error ?? pobRuntimeStatus.detail}
           </div>
         )}
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-zinc-800/80 bg-obsidian-950/60 px-2.5 py-1.5 text-[11px]">
+          <span className="text-zinc-300">
+            Tree artwork:{' '}
+            <span
+              className={cn(
+                'font-semibold',
+                !art
+                  ? 'text-zinc-500'
+                  : art.status === 'ok'
+                    ? 'text-emerald-300'
+                    : art.status === 'degraded'
+                      ? 'text-amber-300'
+                      : 'text-red-300',
+              )}
+            >
+              {art ? `${art.status} (tree ${art.treeVersion})` : 'not checked yet'}
+            </span>
+            {art && art.issues.length > 0 && (
+              <span className="ml-1.5 font-mono text-[10px] text-zinc-500">
+                {art.issues.map((i) => `${i.code}×${i.count}`).join(' · ')}
+              </span>
+            )}
+          </span>
+          <button
+            type="button"
+            onClick={() => void copyArtReport()}
+            className="rounded border border-zinc-700 bg-obsidian-900 px-2 py-0.5 text-[10px] text-zinc-300 hover:border-amber-500/50 hover:text-amber-200"
+          >
+            Copy artwork report
+          </button>
+        </div>
         {pobRuntimeStatus.checkedAtMs && (
           <div className="text-[10px] text-zinc-500">
             Last checked {new Date(pobRuntimeStatus.checkedAtMs).toLocaleString()}

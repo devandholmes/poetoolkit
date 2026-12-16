@@ -13,6 +13,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Passive tree edits are incremental (`PobPassiveTreeEdit`, `applyPobPassiveTreeEdit`): rapid clicks compose instead of overwriting each other, the tree updates optimistically, and recalculation runs in the background without storing stale summaries.
 - Decompression limits for PoB share codes, imported XML/files, and Lua-side inflation (`POB_SHARE_CODE_MAX_CHARS`, `POB_XML_MAX_BYTES`).
 - Plugin contract: `PluginManifest.secondaryHotkeys` (with `opensFullViewportOverlay`), `RendererPluginDescriptor.FullViewportOverlayComponent`, and `RendererPluginDescriptor.ItemInsightComponent` rendered by `<PluginItemInsights>` inside each contributor's own error boundary.
+- PoB passive tree artwork from upstream releases: node icons, allocation-state frames, and ascendancy portraits are drawn from the WebP sheets in `src/TreeData/<tree>/` (resolved through upstream `spriteCoords`), served to the renderer over a jailed `pob-asset://` protocol and loaded lazily (one portrait sheet at a time), with a per-node plain-shape fallback. Artwork updates with each runtime release; the bundled snapshot now includes it, and an app update that ships a different bundle refreshes the extracted runtime.
+- Artwork drift report (`buildPobTreeArtReport`) with stable issue codes, recorded on install and on first tree export, logged as `[POB] assets:report`, shown in Settings → Path of Building with **Copy artwork report**, and available via `pob:getArtReport`; runbook in `docs/guide/pob-upkeep.md`.
+- `scripts/pob-runtime-report.mjs` (headless smoke + artwork report for a snapshot) and the daily `pob-upstream-sync.yml` workflow, which refreshes the bundled snapshot on new upstream releases and opens a pull request with the report (labelled `pob-upkeep:needs-agent` when it is not clean).
+
 - **Developer documentation site** (Sphinx + Furo, MyST Markdown) published to GitHub Pages by `.github/workflows/docs.yml`: architecture overview, step-by-step plugin development guide, extending-the-host guide, and an API reference generated from TSDoc comments (TypeDoc → `docs/_ext/tsapi.py`) with configuration-schema tables, error codes, and hooks/events.
 - `npm run docs` (strict `-W`, nitpicky) and `npm run docs:api`; the docs build fails when a public export lacks a TSDoc comment.
 - Tested tutorial plugin in `docs/examples/session-tracker/` (type-checked by the docs build, run by `npm test`).
@@ -29,6 +33,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Removed host special cases for `regex-builder` from the generic plugin IPC handlers, the renderer store, and `App.tsx`; its toggles are now read and written only through its plugin config, after a one-time migration (`appliedMigrations`) that copies the deprecated `vendorAutomation` / `stashSearch` values; vendor auto-open is declared with `PluginManifest.autoOpenTriggers` (`findAutoOpenTrigger`) and its dev-log event is now `plugin:auto-open` (was `vendor:auto-open`). Added `selectPluginConfig` and Vitest unit tests for the Main process.
 - Every public API in `@poetoolkit/core`, `@poetoolkit/native-os`, and the desktop plugin surfaces now carries TSDoc.
 - `ARCHITECTURE.md` and `docs/PLUGIN_API.md` moved into the docs site (`docs/guide/`); `AGENTS.md` rewritten as the agent map. The GitHub wiki is disabled in favor of the site.
+
+### Fixed
+- PoB passive tree: upstream mastery artwork placeholders (`isOnlyImage`) are no longer drawn as 435 allocatable phantom nodes, and pathing keeps the main tree and each ascendancy in separate point pools (main-tree clicks could previously path into an ascendancy).
 
 ### Deprecated
 - `BUILTIN_TOOL_MODULES` / `ToolModuleManifest` (unused by the host; read plugin manifests instead).

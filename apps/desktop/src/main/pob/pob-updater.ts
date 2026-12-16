@@ -21,6 +21,8 @@ import {
   normalizePobVersion,
   POB_UPSTREAM_GITHUB_REPO,
   POETOOLKIT_USER_AGENT,
+  summarizePobTreeArtReport,
+  type PobTreeArtReport,
   type FetchLike,
   type FetchResponseLike,
   type PobRuntimeReleaseInfo,
@@ -120,6 +122,16 @@ function isSemverLike(version: string): boolean {
   return /^\d+\.\d+\.\d+/.test(version);
 }
 
+function artReportKey(runtimeVersion: string, treeVersion: string): string {
+  return `plugin:pob:artReport:${runtimeVersion}:${treeVersion}`;
+}
+
+interface BundleMeta {
+  version: string;
+  tagName: string;
+  bundledZipSha256?: string;
+}
+
 interface CachedReleaseCheck {
   repo: string;
   etag: string | null;
@@ -160,12 +172,45 @@ export class PobRuntimeUpdater {
     private readonly bundledFallbackOverride?: { zipPath: string; metaPath?: string } | null,
   ) {
     this.runtimeBaseDir = path.resolve(this.userDataDir, 'pob-runtime');
-    this.status = this.buildStatus({ updateStatus: 'idle' });
+    this.status = this.buildStatus({
+      updateStatus: 'idle',
+      artReport: this.storedArtSummary(this.localDb.getActivePobRuntimeVersion()),
+    });
   }
 
   /** Returns the latest runtime & updater status snapshot. */
   getStatus(): PobRuntimeStatus {
     return this.buildStatus({});
+  }
+
+  /**
+   * Stores a passive tree artwork drift report (full report in `kv_state`, summary in the runtime
+   * status) so Settings, logs, and agents can see what upstream changed.
+   *
+   * @param report - Report from `buildPobTreeArtReport`.
+   */
+  recordArtReport(report: PobTreeArtReport): void {
+    this.localDb.setJson(artReportKey(report.runtimeVersion, report.treeVersion), report);
+    const active = this.localDb.getActivePobRuntimeVersion();
+    if (!active || active.version === report.runtimeVersion) {
+      this.emitStatus({ artReport: summarizePobTreeArtReport(report) });
+    }
+  }
+
+  /**
+   * Returns the stored artwork drift report of a runtime and tree version.
+   *
+   * @param runtimeVersion - Runtime version.
+   * @param treeVersion - Tree version.
+   * @returns The report, or `null` when none has been recorded.
+   */
+  getArtReport(runtimeVersion: string, treeVersion: string): PobTreeArtReport | null {
+    return this.localDb.getJson<PobTreeArtReport>(artReportKey(runtimeVersion, treeVersion));
+  }
+
+  private storedArtSummary(rec: PobRuntimeVersionRecord | null): PobRuntimeStatus['artReport'] {
+    const report = rec ? this.getArtReport(rec.version, rec.treeVersion) : null;
+    return report ? summarizePobTreeArtReport(report) : undefined;
   }
 
   /** Returns the active runtime record when its files are on disk (no extraction, no I/O beyond a stat). */
@@ -259,21 +304,16 @@ export class PobRuntimeUpdater {
     return fs.existsSync(path.join(rec.installPath, 'src', 'Launch.lua'));
   }
 
-  private async extractBundledFallback(): Promise<PobRuntimeVersionRecord | null> {
-    const already = this.getActiveRuntimeRecord();
-    if (already) return already;
-
+  private resolveBundle(): { zipPath: string; metaPath?: string } | null {
     const bundled =
       this.bundledFallbackOverride !== undefined
         ? this.bundledFallbackOverride
         : resolveBundledFallbackZipPath();
-    if (!bundled || !fs.existsSync(bundled.zipPath)) {
-      return null;
-    }
+    return bundled && fs.existsSync(bundled.zipPath) ? bundled : null;
+  }
 
-    let version = 'bundled';
-    let tagName = 'bundled';
-    let expectedZipSha: string | undefined;
+  private async readBundleMeta(bundled: { metaPath?: string }): Promise<BundleMeta> {
+    const out: BundleMeta = { version: 'bundled', tagName: 'bundled' };
     if (bundled.metaPath && fs.existsSync(bundled.metaPath)) {
       try {
         const meta = JSON.parse(await fs.promises.readFile(bundled.metaPath, 'utf8')) as {
@@ -281,14 +321,62 @@ export class PobRuntimeUpdater {
           tagName?: string;
           bundledZipSha256?: string;
         };
-        if (meta.version) version = meta.version;
-        if (meta.tagName) tagName = meta.tagName;
-        if (meta.bundledZipSha256) expectedZipSha = meta.bundledZipSha256;
+        if (meta.version) out.version = meta.version;
+        if (meta.tagName) out.tagName = meta.tagName;
+        if (meta.bundledZipSha256) out.bundledZipSha256 = meta.bundledZipSha256.toLowerCase();
       } catch {
         // Non-fatal; proceed with zip extraction
       }
     }
+    return out;
+  }
 
+  /**
+   * Re-extracts the bundled snapshot when the app ships a bundle that differs from the bundled
+   * runtime on disk (an app update with a newer or richer snapshot, e.g. one that adds tree
+   * artwork). A newer bundle becomes active only when it is newer than the active runtime; a
+   * refreshed bundle of the same version keeps its current activation.
+   *
+   * @returns `true` when the bundled runtime on disk changed.
+   */
+  async refreshBundledFallback(): Promise<boolean> {
+    const bundled = this.resolveBundle();
+    if (!bundled) return false;
+    const meta = await this.readBundleMeta(bundled);
+    const bundleSha = meta.bundledZipSha256 ?? (await sha256File(bundled.zipPath));
+    const sameVersion = this.localDb.listPobRuntimeVersions().find((v) => v.version === meta.version);
+    if (
+      sameVersion &&
+      this.hasLaunchScript(sameVersion) &&
+      (!sameVersion.isBundled || sameVersion.archiveSha256.toLowerCase() === bundleSha)
+    ) {
+      // Installed from GitHub already, or this exact bundle is already extracted.
+      return false;
+    }
+    const active = this.getActiveRuntimeRecord();
+    const newerThanActive =
+      !active ||
+      (isSemverLike(meta.version) &&
+        isSemverLike(active.version) &&
+        compareSemver(meta.version, active.version) > 0);
+    if (!sameVersion && !newerThanActive) return false;
+    const activate = sameVersion ? sameVersion.isActive || !active : newerThanActive;
+    const rec = await this.runExclusive('fallback', () => this.installBundle(bundled, { activate }));
+    return rec !== null;
+  }
+
+  private async extractBundledFallback(): Promise<PobRuntimeVersionRecord | null> {
+    const already = this.getActiveRuntimeRecord();
+    if (already) return already;
+    const bundled = this.resolveBundle();
+    return bundled ? this.installBundle(bundled, { activate: true }) : null;
+  }
+
+  private async installBundle(
+    bundled: { zipPath: string; metaPath?: string },
+    options: { activate: boolean },
+  ): Promise<PobRuntimeVersionRecord | null> {
+    const { version, tagName, bundledZipSha256: expectedZipSha } = await this.readBundleMeta(bundled);
     const actualSha = await sha256File(bundled.zipPath);
     if (expectedZipSha && actualSha.toLowerCase() !== expectedZipSha.toLowerCase()) {
       this.fallbackFailedAtMs = Date.now();
@@ -332,7 +420,7 @@ export class PobRuntimeUpdater {
         installPath: targetDir,
         // The bundle is smoke-tested when it is built (scripts/sync-pob-fallback.mjs + CI).
         smokePassed: true,
-        isActive: true,
+        isActive: options.activate,
         isBundled: true,
         installedAtMs: Date.now(),
         manifestVerifiedFiles: extracted.manifestCheck?.verifiedFiles,
@@ -588,6 +676,7 @@ export class PobRuntimeUpdater {
         manifestVerifiedFiles: extracted.manifestCheck?.verifiedFiles,
       };
       this.localDb.upsertPobRuntimeVersion(record);
+      if (smoke.artReport) this.recordArtReport(smoke.artReport);
 
       if (options.canStartWorker?.() ?? true) {
         try {
@@ -743,6 +832,7 @@ export class PobRuntimeUpdater {
       return this.emitStatus({
         updateStatus: 'ready',
         error: undefined,
+        artReport: this.storedArtSummary(target),
         detail: `Switched active PoB runtime to v${target.version}.`,
       });
     } catch (err) {

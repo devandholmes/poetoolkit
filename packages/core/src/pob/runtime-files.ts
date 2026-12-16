@@ -9,7 +9,19 @@
  */
 
 /** File extensions kept from an upstream release archive. */
-export const POB_RUNTIME_ALLOWED_EXTENSIONS: readonly string[] = ['.lua', '.json', '.xml', '.md', '.txt'];
+export const POB_RUNTIME_ALLOWED_EXTENSIONS: readonly string[] = ['.lua', '.json', '.xml', '.md', '.txt', '.webp'];
+
+/**
+ * Returns `true` for passive tree artwork sheets (`src/TreeData/<version>/*.webp`): node icons,
+ * frames, ascendancy portraits, group backgrounds, and mastery art referenced by the tree data's
+ * `spriteCoords`. Older tree versions ship DDS textures instead, which are not kept.
+ *
+ * @param relPath - Repository-relative path (`/`-separated).
+ * @returns Whether the file is a tree artwork sheet.
+ */
+export function isPobTreeArtPath(relPath: string): boolean {
+  return /^src\/treedata\/[^/]+\/[^/]+\.webp$/.test(relPath.replace(/\\/g, '/').toLowerCase());
+}
 
 function extensionOf(lowerPath: string): string {
   const slash = lowerPath.lastIndexOf('/');
@@ -19,9 +31,9 @@ function extensionOf(lowerPath: string): string {
 
 /**
  * Returns `true` when `relPath` (relative to the repository root, `/`-separated) belongs to the
- * headless runtime set: top-level `src/*.lua`, `src/Modules|Classes|Data/`, `src/TreeData/` Lua,
- * `runtime/lua/`, and `manifest.xml` / license / metadata files. Rejects traversal and absolute
- * paths.
+ * headless runtime set: top-level `src/*.lua`, `src/Modules|Classes|Data/`, `src/TreeData/` Lua and
+ * WebP artwork sheets, `runtime/lua/`, and `manifest.xml` / license / metadata files. Rejects
+ * traversal and absolute paths.
  *
  * @param relPath - Archive entry path after stripping any GitHub zipball root folder.
  * @returns Whether the file should be extracted.
@@ -42,7 +54,7 @@ export function isAllowedPobRuntimePath(relPath: string): boolean {
   if (lower.startsWith('src/modules/')) return true;
   if (lower.startsWith('src/classes/')) return true;
   if (lower.startsWith('src/data/')) return true;
-  if (lower.startsWith('src/treedata/')) return ext === '.lua';
+  if (lower.startsWith('src/treedata/')) return ext === '.lua' || isPobTreeArtPath(lower);
   if (lower.startsWith('runtime/lua/')) return true;
   return false;
 }

@@ -463,8 +463,101 @@ export interface PobTreeNode {
   classStartIndex?: number;
   /** `true` for PoE 2 selectable +5 Strength / Dexterity / Intelligence travel nodes. */
   isAttributeChoice?: boolean;
-  /** Optional upstream icon path identifier. */
+  /** Upstream icon sprite key (an `Art/2DArt/...png` path), resolved via {@link PobTreeArt.sheets}. */
   icon?: string;
+  /** Icon draw size in tree units (upstream `targetSize`), when upstream specifies one. */
+  iconSize?: PobTreeArtSize;
+  /** Frame sprite keys for this node's three allocation states (upstream `overlay`). */
+  frame?: PobTreeNodeFrame;
+  /** Frame draw size in tree units (upstream `targetSize.overlay`); defaults to the sprite size. */
+  frameSize?: PobTreeArtSize;
+}
+
+/** Width and height in passive tree world units. */
+export interface PobTreeArtSize {
+  /** Width in tree units. */
+  w: number;
+  /** Height in tree units. */
+  h: number;
+}
+
+/** Frame sprite keys for a node's allocation states. */
+export interface PobTreeNodeFrame {
+  /** Allocated frame sprite key. */
+  alloc: string;
+  /** Frame sprite key for a node on the current allocation path (can allocate). */
+  path: string;
+  /** Unallocated frame sprite key. */
+  unalloc: string;
+}
+
+/** Rectangle of one sprite inside a sheet image, in sheet pixels. */
+export interface PobTreeSpriteRect {
+  /** Left edge in pixels. */
+  x: number;
+  /** Top edge in pixels. */
+  y: number;
+  /** Width in pixels. */
+  w: number;
+  /** Height in pixels. */
+  h: number;
+}
+
+/** Ascendancy portrait placement on the passive tree. */
+export interface PobTreeAscendancyBackground {
+  /** Ascendancy name (e.g. `Deadeye`). */
+  name: string;
+  /** Sprite key of the portrait (e.g. `classRanger:Class1`). */
+  image: string;
+  /** Center X in tree units. */
+  x: number;
+  /** Center Y in tree units. */
+  y: number;
+  /** Draw width in tree units. */
+  width: number;
+  /** Draw height in tree units. */
+  height: number;
+  /** Ascendancy this one replaces when chosen (e.g. `Abyssal Lich` replaces `Lich`). */
+  replace?: string;
+  /** Ascendancy that replaces this one when chosen. */
+  replaceBy?: string;
+}
+
+/** Non-allocatable artwork placement (mastery effect art from upstream `isOnlyImage` nodes). */
+export interface PobTreeDecoration {
+  /** Upstream node ID of the placeholder. */
+  id: number;
+  /** Center X in tree units. */
+  x: number;
+  /** Center Y in tree units. */
+  y: number;
+  /** Effect image sprite key (`activeEffectImage`), when present. */
+  image?: string;
+  /** Icon sprite key, when present. */
+  icon?: string;
+  /** Draw size in tree units, when upstream specifies one. */
+  size?: PobTreeArtSize;
+}
+
+/**
+ * Artwork manifest exported with a {@link PobTreeGraph}: everything needed to draw upstream node
+ * icons, frames, and ascendancy portraits from the sheet images shipped in the runtime's
+ * `src/TreeData/<version>/` folder.
+ */
+export interface PobTreeArt {
+  /**
+   * Sheet file name (e.g. `skills.webp`) → sprite key → rectangle (upstream `spriteCoords`).
+   * Absent when the tree version ships no browser-decodable sheets.
+   */
+  sheets?: Record<string, Record<string, PobTreeSpriteRect>>;
+  /** Number of legacy DDS texture sheets (`ddsCoords`, used by trees before 1.0; not drawable). */
+  legacyDdsSheets: number;
+  /** Default frame sprite keys per upstream node type (`Normal`, `Notable`, `Keystone`, `Socket`). */
+  nodeOverlays: Record<string, PobTreeNodeFrame>;
+  /** Ascendancy portrait placements. */
+  ascendancyBackgrounds: PobTreeAscendancyBackground[];
+  /** Mastery artwork placements (never allocatable). */
+  decorations: PobTreeDecoration[];
 }
 
 /** One visual connection between two passive tree nodes (straight line or concentric orbit arc). */
@@ -530,6 +623,13 @@ export interface PobTreeGraph {
   edges: PobTreeEdge[];
   /** Base classes and ascendancies. */
   classes: PobTreeClassInfo[];
+  /** Artwork manifest (absent for graphs exported before artwork support). */
+  art?: PobTreeArt;
+  /** Export diagnostics used by the artwork drift report. */
+  diagnostics?: {
+    /** Count of nodes carrying each boolean upstream `is*` flag (e.g. `isNotable`). */
+    nodeFlags: Record<string, number>;
+  };
 }
 
 /** Lightweight build list entry persisted in `pob_builds`. */
@@ -604,6 +704,18 @@ export interface PobRuntimeVersionRecord {
   manifestVerifiedFiles?: number;
 }
 
+/** Compact summary of a passive tree artwork drift report (full report: `pob:getArtReport`). */
+export interface PobTreeArtReportSummary {
+  /** Runtime version the report is for. */
+  runtimeVersion: string;
+  /** Tree version the report is for. */
+  treeVersion: string;
+  /** `ok`, `degraded` (some nodes use plain shapes), or `unsupported` (no artwork). */
+  status: 'ok' | 'degraded' | 'unsupported';
+  /** Issue codes with severity and affected counts. */
+  issues: Array<{ code: string; severity: 'error' | 'warn' | 'info'; count: number }>;
+}
+
 /** Lifecycle stage of the upstream `PathOfBuilding-PoE2` runtime auto-updater. */
 export type PobRuntimeUpdateStatusKind =
   | 'idle'
@@ -647,6 +759,8 @@ export interface PobRuntimeStatus {
   checkedAtMs?: number;
   /** Bytes downloaded so far while `updateStatus === 'downloading'`. */
   downloadedBytes?: number;
+  /** Summary of the latest passive tree artwork drift report for the active runtime. */
+  artReport?: PobTreeArtReportSummary;
   /** Earliest epoch milliseconds the next automatic check may run (e.g. after a rate limit). */
   nextCheckAfterMs?: number;
 }

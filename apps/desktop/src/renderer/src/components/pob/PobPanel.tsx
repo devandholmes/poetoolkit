@@ -900,6 +900,7 @@ export function PobPanel({ compactOverlay }: RendererPluginPanelProps) {
                     ) : (
                       <PassiveTreeCanvas
                         graph={pobTreeGraph}
+                        ascendancyName={pobActiveBuild.ascendancyName}
                         allocatedNodes={activeSpec?.nodes ?? []}
                         plannedNodes={activeSpec?.plannedNodes ?? []}
                         weaponSet1Nodes={activeSpec?.weaponSet1Nodes ?? []}

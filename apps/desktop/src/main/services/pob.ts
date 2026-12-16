@@ -12,9 +12,12 @@
  * @module
  */
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import zlib from 'node:zlib';
 import {
   applyPobPassiveTreeEdit,
+  buildPobTreeArtReport,
   createBlankPobBuild,
   decodePobShareCode,
   encodePobShareCode,
@@ -42,6 +45,7 @@ import {
   type PobRuntimeStatus,
   type PobRuntimeVersionRecord,
   type PobSavedBuildMeta,
+  type PobTreeArtReport,
   type PobTreeGraph,
   type PobZlibCodec,
 } from '@poetoolkit/core';
@@ -60,6 +64,8 @@ export type { PobActiveBuildChangedPayload, PobBuildExportResult, PobBuildMutati
 const POB_UPDATE_CHECK_TTL_MS = 12 * 60 * 60 * 1000;
 const POB_LAST_CHECK_KEY = 'pob:runtime:lastCheck';
 const POB_TREE_CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+/** Bump when the exported {@link PobTreeGraph} shape changes (2: artwork manifest, no decorations in nodes). */
+const POB_TREE_GRAPH_FORMAT = 2;
 const CLIPBOARD_POLL_MS = 250;
 
 const NODE_ZLIB_CODEC: PobZlibCodec = {
@@ -186,6 +192,11 @@ export class PobService {
 
     try {
       await this.updater.sweepStaleWorkDirs();
+      if (await this.updater.refreshBundledFallback()) {
+        // The bundled runtime on disk changed (app update): reload the worker and tree graphs.
+        this.engine.dispose();
+        this.localDb.clearApiCache('pob-tree');
+      }
       await this.updater.ensureActiveRuntimeInstalled();
       this.callbacks.onRuntimeStatus(this.updater.getStatus());
     } catch (err) {
@@ -874,7 +885,9 @@ export class PobService {
       throw new Error('No PathOfBuilding-PoE2 runtime is installed.');
     }
     const targetVersion = treeVersion || active.treeVersion || '1_0';
-    const cacheKey = `pob:tree:${active.version}:${targetVersion}`;
+    // Keyed by export format and runtime file set, so graphs cached before a format change or a
+    // bundle refresh (same version, new files) are rebuilt.
+    const cacheKey = `pob:tree:v${POB_TREE_GRAPH_FORMAT}:${active.version}:${active.manifestSha256.slice(0, 12)}:${targetVersion}`;
     const cached = this.localDb.getCachedApi<PobTreeGraph>(cacheKey);
     if (cached && Array.isArray(cached.nodes) && cached.nodes.length > 0) {
       return cached;
@@ -884,8 +897,50 @@ export class PobService {
     const graph = await this.engine.getTreeGraph(targetVersion);
     if (graph.nodes.length > 0) {
       this.localDb.setCachedApi(cacheKey, 'pob-tree', graph, POB_TREE_CACHE_TTL_MS);
+      await this.reportTreeArtwork(active.installPath, graph);
     }
     return graph;
+  }
+
+  /**
+   * Builds, stores, and logs the artwork drift report of a freshly exported tree, so a change in
+   * upstream's artwork format surfaces as stable issue codes (see `docs/guide/pob-upkeep.md`)
+   * instead of silently degraded drawing.
+   */
+  private async reportTreeArtwork(installPath: string, graph: PobTreeGraph): Promise<void> {
+    try {
+      let presentSheets: string[] = [];
+      if (/^\d+_\d+$/.test(graph.version)) {
+        presentSheets = (
+          await fs.promises.readdir(path.join(installPath, 'src', 'TreeData', graph.version)).catch(() => [])
+        ).filter((name) => name.toLowerCase().endsWith('.webp'));
+      }
+      const report = buildPobTreeArtReport(graph, { presentSheets });
+      this.updater.recordArtReport(report);
+      this.callbacks.log?.(report.status === 'ok' ? 'info' : 'warn', 'POB', 'assets:report', {
+        runtimeVersion: report.runtimeVersion,
+        treeVersion: report.treeVersion,
+        status: report.status,
+        counts: report.counts,
+        issues: report.issues.map((i) => `${i.code}:${i.severity}:${i.count}`),
+      });
+    } catch (err) {
+      this.callbacks.log?.('warn', 'POB', 'assets:report:error', {
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
+  /**
+   * Returns the full artwork drift report of the active runtime's tree (for Settings and agents).
+   *
+   * @param treeVersion - Tree version (defaults to the active runtime's latest tree).
+   * @returns The report, or `null` when the tree has not been exported yet.
+   */
+  getArtReport(treeVersion?: string): PobTreeArtReport | null {
+    const active = this.updater.getActiveRuntimeRecord();
+    if (!active) return null;
+    return this.updater.getArtReport(active.version, treeVersion || active.treeVersion);
   }
 
   /** Records a `Client.txt` level-up event in dev logs for progression guidance telemetry. */

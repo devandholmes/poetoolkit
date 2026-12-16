@@ -26,6 +26,7 @@ import type {
   PobPassiveTreeEdit,
   PobRuntimeStatus,
   PobSavedBuildMeta,
+  PobTreeArtReport,
   PobTreeGraph,
   PoE2BaseItemEntry,
   RateLimitSnapshot,
@@ -628,6 +629,11 @@ export interface PoeToolkitDesktopApi {
   }): Promise<PobNodeDeltaResult>;
   /** Loads the resolved upstream PoE 2 passive skill tree graph. IPC: `pob:getTreeGraph`. */
   pobGetTreeGraph(treeVersion?: string): Promise<PobTreeGraph>;
+  /**
+   * Returns the passive tree artwork drift report of the active runtime (stable issue codes for
+   * maintainers and agents; see `docs/guide/pob-upkeep.md`). IPC: `pob:getArtReport`.
+   */
+  pobGetArtReport(treeVersion?: string): Promise<PobTreeArtReport | null>;
 
   /** Subscribes to overlay status changes. Event: `event:overlayStatus`. */
   onOverlayStatus(cb: (status: OverlayStatus) => void): () => void;

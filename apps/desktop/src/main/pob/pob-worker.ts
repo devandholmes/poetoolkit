@@ -22,6 +22,7 @@ import {
   POB_XML_MAX_BYTES,
   serializePobXml,
   validatePobSmokeResult,
+  buildPobTreeArtReport,
   type PobCalculationSummary,
   type PobItemSlotComparison,
   type PobNodeDeltaResult,
@@ -230,6 +231,18 @@ async function initRuntime(
   };
 }
 
+/** Lists the WebP artwork sheets present in `<runtime>/src/TreeData/<treeVersion>/`. */
+function listTreeSheets(runtimeRoot: string, treeVersion: string): string[] {
+  if (!/^\d+_\d+$/.test(treeVersion)) return [];
+  try {
+    return fs
+      .readdirSync(path.join(runtimeRoot, 'src', 'TreeData', treeVersion))
+      .filter((name) => name.toLowerCase().endsWith('.webp'));
+  } catch {
+    return [];
+  }
+}
+
 function requireEngine(): LuaEngine {
   if (!engine) {
     throw new Error('PoB Lua runtime is not initialized.');
@@ -368,11 +381,16 @@ async function handleRequest(req: PobWorkerRequest): Promise<unknown> {
       const tree = exportTreeGraph();
       const summary = calculateBuildXml(POB_SMOKE_TEST_BUILD_XML);
       const verdict = validatePobSmokeResult(summary, tree);
+      // Artwork drift is reported, never fatal: art problems only degrade drawing.
+      const artReport = buildPobTreeArtReport(tree, {
+        presentSheets: listTreeSheets(activeRuntimeDir, tree.version),
+      });
       return {
         ...verdict,
         treeVersion: tree.version,
         nodeCount: tree.nodes.length,
         summary,
+        artReport,
       };
     }
   }

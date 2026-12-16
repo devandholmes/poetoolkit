@@ -8,7 +8,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { app, clipboard, globalShortcut, screen, session, type BrowserWindow } from 'electron';
+import { app, clipboard, globalShortcut, protocol, screen, session, type BrowserWindow } from 'electron';
 import {
   createDefaultPluginRegistry,
   POB_PLUGIN,
@@ -39,6 +39,7 @@ import { registerIpcHandlers } from './ipc/index.js';
 import { hydrateServicesFromSqlite } from './services/economy.js';
 import { electronNetFetch } from './services/net-fetch.js';
 import { PobService } from './services/pob.js';
+import { createPobAssetHandler, POB_ASSET_SCHEME } from './pob/asset-protocol.js';
 import { runZeroFrictionStartupAutomation } from './services/startup.js';
 import { loadInitialStashSnapshot } from './services/stash.js';
 import { runSettingsMigrations } from './settings-migrations.js';
@@ -89,7 +90,7 @@ function installPackagedContentSecurityPolicy(): void {
         responseHeaders: {
           ...details.responseHeaders,
           'Content-Security-Policy': [
-            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self'; object-src 'none'; base-uri 'self';",
+            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https: pob-asset:; connect-src 'self' pob-asset:; object-src 'none'; base-uri 'self';",
           ],
         },
       });
@@ -194,6 +195,16 @@ export async function bootstrap(resources: MainResources): Promise<void> {
     },
   );
   resources.pob = pobService;
+  // Tree artwork sheets for the passive tree canvas (pob-asset://<runtime>/<tree>/<sheet>.webp).
+  if (!protocol.isProtocolHandled(POB_ASSET_SCHEME)) {
+    protocol.handle(
+      POB_ASSET_SCHEME,
+      createPobAssetHandler({
+        listRuntimes: () => localDb.listPobRuntimeVersions(),
+        isEnabled: () => registry.isEnabled(POB_PLUGIN.manifest.id),
+      }),
+    );
+  }
 
   registry.onChange((snapshots) => {
     pobService.syncRuntimeWithPluginState();

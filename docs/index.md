@@ -30,6 +30,7 @@ the [README](https://github.com/edwardyliu/poetoolkit#readme) has the feature ov
 guide/architecture
 guide/plugin-development
 guide/extending-the-host
+guide/pob-upkeep
 ```
 
 ```{toctree}

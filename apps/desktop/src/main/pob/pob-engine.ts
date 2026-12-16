@@ -14,6 +14,7 @@ import type {
   PobCalculationSummary,
   PobItemSlotComparison,
   PobNodeDeltaResult,
+  PobTreeArtReport,
   PobTreeGraph,
 } from '@poetoolkit/core';
 import type { PobWorkerRequest, PobWorkerResponse } from './pob-worker.js';
@@ -89,6 +90,8 @@ export interface PobSmokeProbeResult {
   nodeCount?: number;
   /** Smoke calculation summary when available. */
   summary?: PobCalculationSummary;
+  /** Passive tree artwork drift report of the staged runtime (never fails the probe). */
+  artReport?: PobTreeArtReport;
 }
 
 /** Injectable runtime engine surface for Main services and unit tests. */

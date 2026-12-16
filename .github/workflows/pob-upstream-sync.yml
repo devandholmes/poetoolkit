@@ -1,0 +1,105 @@
+name: PoB upstream sync
+
+# Keeps the bundled offline PathOfBuilding-PoE2 snapshot (resources/pob-fallback.zip) current with
+# upstream releases. When a new release appears it refreshes the snapshot, runs the headless smoke
+# calculation and the passive tree artwork drift report, and opens a pull request whose body is the
+# report. Reports that are not clean get the `pob-upkeep:needs-agent` label; the issue codes map to
+# docs/guide/pob-upkeep.md.
+
+on:
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Upstream release tag (default: latest release)'
+        required: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: pob-upstream-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Refresh bundled PoB runtime
+    runs-on: ubuntu-latest
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build core, native-os, and desktop (for the PoB worker)
+        run: npm run build
+
+      - name: Sync bundled snapshot from upstream
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          if [ -n "$TAG" ]; then
+            node scripts/sync-pob-fallback.mjs --tag "$TAG"
+          else
+            node scripts/sync-pob-fallback.mjs
+          fi
+
+      - name: Detect snapshot change
+        id: diff
+        run: |
+          # syncedAtIso always changes; compare the upstream archive hash instead.
+          OLD=$(git show HEAD:resources/pob-fallback-meta.json | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>console.log(JSON.parse(s).upstreamArchiveSha256))")
+          NEW=$(node -p "require('./resources/pob-fallback-meta.json').upstreamArchiveSha256")
+          if [ "$OLD" = "$NEW" ]; then echo "changed=false" >> "$GITHUB_OUTPUT"; else echo "changed=true" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Headless smoke calculation and artwork report
+        if: steps.diff.outputs.changed == 'true'
+        id: report
+        continue-on-error: true
+        run: node scripts/pob-runtime-report.mjs --out pob-runtime-report.json --md pob-runtime-report.md
+
+      - name: Open or update pull request
+        if: steps.diff.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPORT_OUTCOME: ${{ steps.report.outcome }}
+        run: |
+          VERSION=$(node -p "require('./resources/pob-fallback-meta.json').version")
+          BRANCH="chore/pob-runtime-v${VERSION}"
+          STATUS=$(node -p "try { require('./pob-runtime-report.json').summaryStatus } catch { 'broken' }")
+          if [ ! -f pob-runtime-report.md ]; then
+            printf '## PathOfBuilding-PoE2 v%s runtime check: **broken**\n\nThe report script failed; see the workflow log.\n' "$VERSION" > pob-runtime-report.md
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$BRANCH"
+          git add resources/pob-fallback.zip resources/pob-fallback-meta.json
+          git commit -m "chore(pob): refresh bundled PathOfBuilding-PoE2 runtime to v${VERSION}"
+          git push --force origin "$BRANCH"
+
+          LABEL_ARGS=()
+          if [ "$REPORT_OUTCOME" != "success" ] || [ "$STATUS" != "ok" ]; then
+            gh label create "pob-upkeep:needs-agent" --color D93F0B \
+              --description "PoB runtime/artwork drift: follow docs/guide/pob-upkeep.md" --force
+            LABEL_ARGS=(--label "pob-upkeep:needs-agent")
+          fi
+
+          if gh pr view "$BRANCH" > /dev/null 2>&1; then
+            gh pr edit "$BRANCH" --body-file pob-runtime-report.md "${LABEL_ARGS[@]/--label/--add-label}"
+          else
+            gh pr create --base "${{ github.event.repository.default_branch }}" --head "$BRANCH" \
+              --title "chore(pob): bundled PathOfBuilding-PoE2 runtime v${VERSION} (${STATUS})" \
+              --body-file pob-runtime-report.md "${LABEL_ARGS[@]}"
+          fi

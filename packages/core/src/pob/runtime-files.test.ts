@@ -1,19 +1,26 @@
 import { describe, expect, it } from 'vitest';
 import {
   isAllowedPobRuntimePath,
+  isPobTreeArtPath,
   normalizePobVersion,
   parsePobUpstreamManifest,
 } from './runtime-files.js';
 
 describe('PoB runtime file set', () => {
-  it('keeps headless Lua runtime files and drops art, binaries, and traversal', () => {
+  it('keeps headless Lua runtime files and tree WebP sheets, and drops other art, binaries, and traversal', () => {
     expect(isAllowedPobRuntimePath('src/Launch.lua')).toBe(true);
     expect(isAllowedPobRuntimePath('src/Modules/Calcs.lua')).toBe(true);
     expect(isAllowedPobRuntimePath('src\\Classes\\PassiveTree.lua')).toBe(true);
     expect(isAllowedPobRuntimePath('src/Data/Gems.lua')).toBe(true);
     expect(isAllowedPobRuntimePath('src/TreeData/1_0/tree.lua')).toBe(true);
     expect(isAllowedPobRuntimePath('src/TreeData/1_0/tree.json')).toBe(false);
-    expect(isAllowedPobRuntimePath('src/TreeData/1_0/skills.webp')).toBe(false);
+    expect(isAllowedPobRuntimePath('src/TreeData/1_0/skills.webp')).toBe(true);
+    expect(isAllowedPobRuntimePath('src/TreeData/1_0/CharacterPlanned_orbit_normal1.png')).toBe(false);
+    expect(isAllowedPobRuntimePath('src/TreeData/0_5/skills-3.dds.zst')).toBe(false);
+    expect(isAllowedPobRuntimePath('src/TreeData/1_0/nested/x.webp')).toBe(false);
+    expect(isAllowedPobRuntimePath('src/Assets/icon.webp')).toBe(false);
+    expect(isPobTreeArtPath('src\\TreeData\\1_0\\frame.webp')).toBe(true);
+    expect(isPobTreeArtPath('src/TreeData/1_0/tree.lua')).toBe(false);
     expect(isAllowedPobRuntimePath('runtime/lua/dkjson.lua')).toBe(true);
     expect(isAllowedPobRuntimePath('manifest.xml')).toBe(true);
     expect(isAllowedPobRuntimePath('LICENSE.md')).toBe(true);

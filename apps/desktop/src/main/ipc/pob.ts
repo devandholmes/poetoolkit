@@ -435,6 +435,13 @@ export function registerPobHandlers(ctx: MainContext): void {
   );
 
   handleIpc(
+    'pob:getArtReport',
+    async (_ev, treeVersion?: string) =>
+      pob.getArtReport(typeof treeVersion === 'string' && /^\d+_\d+$/.test(treeVersion) ? treeVersion : undefined),
+    (treeVersion) => ({ treeVersion: treeVersion ?? 'latest' }),
+  );
+
+  handleIpc(
     'pob:getTreeGraph',
     async (_ev, treeVersion?: string) => {
       assertPobEnabled(ctx);

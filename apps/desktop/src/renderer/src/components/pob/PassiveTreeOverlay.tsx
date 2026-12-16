@@ -281,6 +281,7 @@ export function PassiveTreeOverlay() {
         ) : (
           <PassiveTreeCanvas
             graph={pobTreeGraph}
+            ascendancyName={pobActiveBuild?.ascendancyName}
             allocatedNodes={allocatedNodes}
             plannedNodes={plannedNodes}
             weaponSet1Nodes={weaponSet1Nodes}

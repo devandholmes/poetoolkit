@@ -154,6 +154,7 @@ const api: PoeToolkitDesktopApi = {
     pathNodeIds: number[];
   }) => ipcRenderer.invoke('pob:evaluateNodeDelta', params),
   pobGetTreeGraph: (treeVersion?: string) => ipcRenderer.invoke('pob:getTreeGraph', treeVersion),
+  pobGetArtReport: (treeVersion?: string) => ipcRenderer.invoke('pob:getArtReport', treeVersion),
 
   onOverlayStatus: (cb: (status: OverlayStatus) => void) => {
     const listener = (_ev: Electron.IpcRendererEvent, status: OverlayStatus) => cb(status);

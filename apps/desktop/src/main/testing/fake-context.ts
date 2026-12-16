@@ -178,6 +178,7 @@ export async function createTestContext(options: TestContextOptions = {}) {
       evaluateItemDelta: vi.fn(async () => null),
       evaluateNodeDelta: vi.fn(async () => ({})),
       getTreeGraph: vi.fn(async () => ({})),
+      getArtReport: vi.fn(() => null),
       handleLevelUp: vi.fn(),
       dispose: vi.fn(),
     },

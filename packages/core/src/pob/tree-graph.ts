@@ -104,6 +104,10 @@ export function findNearestTreeNode(
  * Computes the shortest unallocated passive path from the currently allocated subgraph
  * to `targetNodeId` using multi-source Breadth-First Search (BFS).
  *
+ * The main tree and each ascendancy are separate point pools: a main-tree path never enters an
+ * ascendancy, and an ascendancy path stays inside that ascendancy, starting from its allocated
+ * nodes or, when none are allocated yet, from its start node (included in the result).
+ *
  * Returns an empty array when `targetNodeId` is already allocated, unknown, or unreachable.
  *
  * @param index - Prebuilt graph index.
@@ -120,17 +124,29 @@ export function findShortestPathToNode(
     allocatedNodeIds instanceof Set ? allocatedNodeIds : new Set<number>(allocatedNodeIds);
 
   if (allocated.has(targetNodeId)) return [];
-  if (!index.byId.has(targetNodeId)) return [];
+  const target = index.byId.get(targetNodeId);
+  if (!target) return [];
+  const pool = target.ascendancyName ?? null;
+  const inPool = (node: PobTreeNode) => (node.ascendancyName ?? null) === pool;
 
-  // Multi-source BFS starting from every currently allocated node
+  // Multi-source BFS starting from every allocated node in the target's point pool
   const parent = new Map<number, number>();
   const visited = new Set<number>();
   const queue: number[] = [];
 
   for (const id of allocated) {
-    if (!index.byId.has(id)) continue;
+    const node = index.byId.get(id);
+    if (!node || !inPool(node)) continue;
     visited.add(id);
     queue.push(id);
+  }
+  if (queue.length === 0 && pool !== null) {
+    // Nothing allocated in this ascendancy yet: grow from its start node.
+    const start = [...index.byId.values()].find((n) => n.kind === 'ascendancy-start' && n.ascendancyName === pool);
+    if (!start) return [];
+    if (start.id === targetNodeId) return [targetNodeId];
+    visited.add(start.id);
+    queue.push(start.id);
   }
 
   let head = 0;
@@ -144,6 +160,8 @@ export function findShortestPathToNode(
       if (visited.has(neighborId)) continue;
       const neighbor = index.byId.get(neighborId);
       if (!neighbor) continue;
+      // Stay inside the target's point pool (main tree vs. one ascendancy)
+      if (!inPool(neighbor)) continue;
       // Do not path through another class's starting node or mastery centers
       if (neighbor.kind === 'mastery') continue;
       if (neighbor.kind === 'class-start' && !allocated.has(neighborId)) continue;

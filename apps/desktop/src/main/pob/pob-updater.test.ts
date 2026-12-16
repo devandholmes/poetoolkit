@@ -99,7 +99,7 @@ function makeUpstreamManifest(version: string, files: Array<{ relPath: string; c
 function makeMinimalPobArchive(
   prefix: string,
   treeVer = '1_0',
-  options: { manifestVersion?: string; tamper?: boolean } = {},
+  options: { manifestVersion?: string; tamper?: boolean; extraFiles?: Array<{ relPath: string; content: string }> } = {},
 ): Buffer {
   const files = [
     { relPath: 'LICENSE.md', content: 'MIT License' },
@@ -113,6 +113,7 @@ function makeMinimalPobArchive(
     { relPath: 'runtime/lua/xml.lua', content: 'return {}' },
     { relPath: 'runtime/lua/base64.lua', content: 'return {}' },
     { relPath: 'runtime/lua/sha1.lua', content: 'return {}' },
+    ...(options.extraFiles ?? []),
   ];
   const entries: TestZipEntry[] = files.map((f) => ({
     name: `${prefix}${f.relPath}`,
@@ -201,8 +202,12 @@ const RELEASE_JSON = (tag: string) => ({
   html_url: `https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/releases/tag/${tag}`,
 });
 
-function writeBundle(dir: string, version = '0.25.0'): { zipPath: string; metaPath: string } {
-  const bundledZip = makeMinimalPobArchive('', '0_4', { manifestVersion: version });
+function writeBundle(
+  dir: string,
+  version = '0.25.0',
+  extraFiles?: Array<{ relPath: string; content: string }>,
+): { zipPath: string; metaPath: string } {
+  const bundledZip = makeMinimalPobArchive('', '0_4', { manifestVersion: version, extraFiles });
   const zipPath = path.join(dir, 'pob-fallback.zip');
   const metaPath = path.join(dir, 'pob-fallback-meta.json');
   fs.writeFileSync(zipPath, bundledZip);
@@ -542,6 +547,62 @@ describe('PobRuntimeUpdater', () => {
     fs.writeFileSync(path.join(base, '.downloads', 'stale.zip'), 'x');
     await updater.sweepStaleWorkDirs();
     expect(fs.readdirSync(base).sort()).toEqual(['0.25.0']);
+  });
+
+  it('refreshes a changed bundled snapshot and activates a newer one shipped by an app update', async () => {
+    const tmp = makeTempDir('pob-refresh-');
+    const db = makeDb();
+    const engine = createFakeEngine();
+    let bundle = writeBundle(tmp);
+    const updater = new PobRuntimeUpdater(tmp, db, vi.fn<FetchLike>(), engine, () => '', vi.fn(), bundle);
+    const first = await updater.ensureActiveRuntimeInstalled();
+    expect(await updater.refreshBundledFallback()).toBe(false);
+
+    // Same version, new files (e.g. a snapshot that now includes tree artwork).
+    bundle = writeBundle(tmp, '0.25.0', [{ relPath: 'src/TreeData/0_4/skills.webp', content: 'RIFFWEBP' }]);
+    expect(await updater.refreshBundledFallback()).toBe(true);
+    const refreshed = db.getActivePobRuntimeVersion()!;
+    expect(refreshed.version).toBe('0.25.0');
+    expect(refreshed.archiveSha256).not.toBe(first!.archiveSha256);
+    expect(fs.existsSync(path.join(refreshed.installPath, 'src', 'TreeData', '0_4', 'skills.webp'))).toBe(true);
+    expect(await updater.refreshBundledFallback()).toBe(false);
+
+    // A newer bundled version becomes active.
+    fs.mkdirSync(path.join(tmp, 'next'));
+    const next = writeBundle(path.join(tmp, 'next'), '0.27.0');
+    const updater2 = new PobRuntimeUpdater(tmp, db, vi.fn<FetchLike>(), engine, () => '', vi.fn(), next);
+    expect(await updater2.refreshBundledFallback()).toBe(true);
+    expect(db.getActivePobRuntimeVersion()?.version).toBe('0.27.0');
+    // An older bundle never replaces a newer active runtime.
+    expect(await updater.refreshBundledFallback()).toBe(false);
+    expect(db.getActivePobRuntimeVersion()?.version).toBe('0.27.0');
+  });
+
+  it('stores artwork drift reports and exposes their summary in the status', async () => {
+    const tmp = makeTempDir('pob-art-report-');
+    const db = makeDb();
+    const updater = new PobRuntimeUpdater(tmp, db, vi.fn<FetchLike>(), createFakeEngine(), () => '', vi.fn(), writeBundle(tmp));
+    await updater.ensureActiveRuntimeInstalled();
+    const report = {
+      treeVersion: '0_4',
+      runtimeVersion: '0.25.0',
+      status: 'degraded' as const,
+      counts: { sheets: 1, icons: 1, frames: 1, ascendancyPortraits: 0 },
+      issues: [
+        { code: 'UNRESOLVED_NODE_ICON' as const, severity: 'warn' as const, message: 'm', count: 2, samples: ['a'], fixHint: 'f' },
+      ],
+    };
+    updater.recordArtReport(report);
+    expect(updater.getArtReport('0.25.0', '0_4')).toEqual(report);
+    expect(updater.getStatus().artReport).toEqual({
+      runtimeVersion: '0.25.0',
+      treeVersion: '0_4',
+      status: 'degraded',
+      issues: [{ code: 'UNRESOLVED_NODE_ICON', severity: 'warn', count: 2 }],
+    });
+    // A new updater instance (next app start) restores the summary for the active runtime.
+    const restarted = new PobRuntimeUpdater(tmp, db, vi.fn<FetchLike>(), createFakeEngine(), () => '', vi.fn(), null);
+    expect(restarted.getStatus().artReport?.status).toBe('degraded');
   });
 
   it('reports a corrupt bundled fallback and retries extraction only after a cooldown', async () => {

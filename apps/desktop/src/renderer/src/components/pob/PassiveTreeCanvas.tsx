@@ -6,6 +6,7 @@ import {
   findNearestTreeNode,
   findRefundDependentNodes,
   findShortestPathToNode,
+  pobFrameKeyForState,
   searchTreeNodes,
   type PobNodeDeltaResult,
   type PobPassiveTreeEdit,
@@ -14,6 +15,10 @@ import {
 } from '@poetoolkit/core';
 import { cn } from '../../lib/utils.js';
 import { deltaToneClass, formatSignedDelta, formatSignedPct } from './pob-format.js';
+import { useTreeArtwork } from './useTreeArtwork.js';
+
+/** Below this on-screen frame size (px) nodes are drawn as plain shapes, which read better tiny. */
+const MIN_ART_FRAME_PX = 7;
 
 /** Props for the interactive 60fps HTML5 Canvas passive tree viewer/editor. */
 export interface PassiveTreeCanvasProps {
@@ -47,6 +52,8 @@ export interface PassiveTreeCanvasProps {
   onEditTree?: (edit: PobPassiveTreeEdit) => void;
   /** Optional copy callback for copying hovered node names for PoE 2's Ctrl+F search. */
   onCopyNodeName?: (name: string) => void;
+  /** The build's ascendancy: its portrait is drawn under the ascendancy tree (others dimmed). */
+  ascendancyName?: string;
   /** Extra CSS classes on the container. */
   className?: string;
 }
@@ -99,8 +106,10 @@ export function PassiveTreeCanvas({
   focusTarget,
   onEditTree,
   onCopyNodeName,
+  ascendancyName,
   className,
 }: PassiveTreeCanvasProps) {
+  const artwork = useTreeArtwork(graph, ascendancyName);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
@@ -295,6 +304,33 @@ export function PassiveTreeCanvas({
     ctx.scale(camera.zoom, camera.zoom);
     ctx.translate(-camera.x, -camera.y);
 
+    // 0. Ascendancy portraits (upstream artwork) under the ascendancy trees; the build's own
+    // ascendancy is bright, the class's others dimmed, and replaced variants hidden like upstream.
+    for (const bg of graph.art?.ascendancyBackgrounds ?? []) {
+      if (bg.replaceBy && bg.replaceBy === ascendancyName) continue;
+      if (bg.replace && bg.name !== ascendancyName) continue;
+      const half = Math.max(bg.width, bg.height) / 2;
+      if (bg.x + half < minVisX || bg.x - half > maxVisX || bg.y + half < minVisY || bg.y - half > maxVisY) {
+        continue;
+      }
+      const portrait = artwork.sprite(bg.image);
+      if (!portrait) continue;
+      const { rect } = portrait.ref;
+      ctx.globalAlpha = bg.name === ascendancyName ? 0.9 : 0.3;
+      ctx.drawImage(
+        portrait.image,
+        rect.x,
+        rect.y,
+        rect.w,
+        rect.h,
+        bg.x - bg.width / 2,
+        bg.y - bg.height / 2,
+        bg.width,
+        bg.height,
+      );
+    }
+    ctx.globalAlpha = 1;
+
     // 1. Draw edges (culled by viewport bounds)
     const previewEdgeSet = hoverPreview.pathSet;
     for (const edge of graph.edges) {
@@ -411,7 +447,57 @@ export function PassiveTreeCanvas({
         ctx.stroke();
       }
 
-      // Main node shape
+      // Upstream artwork (icon + state frame) when zoomed in enough; plain shapes otherwise or when
+      // a sprite is missing (see the artwork drift report).
+      let drewArt = false;
+      if (artwork.ready && camera.zoom * (node.frameSize?.w ?? 80) >= MIN_ART_FRAME_PX) {
+        const icon = artwork.sprite(node.icon);
+        const frameState = isAlloc
+          ? 'alloc'
+          : isPreview && hoverPreview.action === 'allocate'
+            ? 'path'
+            : 'unalloc';
+        const frame = node.frame ? artwork.sprite(pobFrameKeyForState(node.frame, frameState)) : null;
+        if (icon || frame) {
+          drewArt = true;
+          if (icon) {
+            const w = node.iconSize?.w ?? icon.ref.rect.w;
+            const h = node.iconSize?.h ?? icon.ref.rect.h;
+            ctx.globalAlpha = isAlloc || isPreview ? 1 : 0.55;
+            const { rect } = icon.ref;
+            ctx.drawImage(icon.image, rect.x, rect.y, rect.w, rect.h, node.x - w / 2, node.y - h / 2, w, h);
+            ctx.globalAlpha = 1;
+          }
+          let ringRadius = r;
+          if (frame) {
+            const w = node.frameSize?.w ?? frame.ref.rect.w;
+            const h = node.frameSize?.h ?? frame.ref.rect.h;
+            const { rect } = frame.ref;
+            ctx.drawImage(frame.image, rect.x, rect.y, rect.w, rect.h, node.x - w / 2, node.y - h / 2, w, h);
+            ringRadius = Math.max(w, h) / 2;
+          }
+          // Frames cannot show hover, refunds, or weapon sets: keep a thin ring for those.
+          const ring = isHovered
+            ? '#fef08a'
+            : isPreview && hoverPreview.action === 'refund'
+              ? '#f87171'
+              : isAlloc && isSet1
+                ? '#fda4af'
+                : isAlloc && isSet2
+                  ? '#6ee7b7'
+                  : null;
+          if (ring) {
+            ctx.beginPath();
+            ctx.arc(node.x, node.y, ringRadius + 6, 0, Math.PI * 2);
+            ctx.strokeStyle = ring;
+            ctx.lineWidth = isHovered ? 10 : 7;
+            ctx.stroke();
+          }
+        }
+      }
+
+      // Main node shape (fallback)
+      if (!drewArt) {
       ctx.beginPath();
       if (node.kind === 'keystone') {
         // Diamond/octagon feel for Keystones
@@ -475,6 +561,7 @@ export function PassiveTreeCanvas({
                   ? '#60a5fa'
                   : '#52525b';
       ctx.stroke();
+      }
 
       // Step badge for Planned Progression Queue
       if (plannedStep !== undefined && !isAlloc && camera.zoom >= 0.05) {
@@ -506,6 +593,8 @@ export function PassiveTreeCanvas({
     ctx.restore();
   }, [
     allocatedSet,
+    artwork,
+    ascendancyName,
     camera.x,
     camera.y,
     camera.zoom,

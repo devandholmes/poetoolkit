@@ -1185,10 +1185,44 @@ function __poetoolkit_export_tree(requestedVersion, runtimeVer)
 
   local nodesOut = {}
   local nodeIndex = {}
+  local decorationsOut = {}
   local minX, maxX, minY, maxY = 1e9, -1e9, 1e9, -1e9
 
+  -- Mastery artwork placeholders (isOnlyImage): drawn, never allocatable, never in the graph.
+  local function isDecoration(n)
+    return type(n) == "table" and (n.type == "OnlyImage" or n.isOnlyImage == true)
+  end
+
+  local function sizeOf(t)
+    if type(t) == "table" and type(t.width) == "number" and type(t.height) == "number" then
+      return { w = t.width, h = t.height }
+    end
+    return nil
+  end
+
+  -- Diagnostics for the artwork drift report: every boolean is* flag upstream sets on nodes.
+  local nodeFlags = {}
+  for _, node in pairs(tree.nodes) do
+    if type(node) == "table" then
+      for k, v in pairs(node) do
+        if v == true and type(k) == "string" and k:match("^is%u") then
+          nodeFlags[k] = (nodeFlags[k] or 0) + 1
+        end
+      end
+    end
+  end
+
   for id, node in pairs(tree.nodes) do
-    if type(id) == "number" and type(node) == "table" and type(node.x) == "number" and type(node.y) == "number" then
+    if type(id) == "number" and isDecoration(node) and type(node.x) == "number" and type(node.y) == "number" then
+      decorationsOut[#decorationsOut + 1] = {
+        id = id,
+        x = math.floor(node.x * 10 + 0.5) / 10,
+        y = math.floor(node.y * 10 + 0.5) / 10,
+        image = type(node.activeEffectImage) == "string" and node.activeEffectImage or nil,
+        icon = type(node.icon) == "string" and node.icon or nil,
+        size = sizeOf(node.targetSize),
+      }
+    elseif type(id) == "number" and type(node) == "table" and type(node.x) == "number" and type(node.y) == "number" then
       local kind = "normal"
       if node.type == "Keystone" or node.isKeystone then
         kind = "keystone"
@@ -1219,14 +1253,14 @@ function __poetoolkit_export_tree(requestedVersion, runtimeVer)
       local seenNb = {}
       if type(node.linkedId) == "table" then
         for _, nbId in ipairs(node.linkedId) do
-          if type(nbId) == "number" and not seenNb[nbId] then
+          if type(nbId) == "number" and not seenNb[nbId] and not isDecoration(tree.nodes[nbId]) then
             seenNb[nbId] = true
             neighbors[#neighbors + 1] = nbId
           end
         end
       elseif type(node.linked) == "table" then
         for _, nb in ipairs(node.linked) do
-          if type(nb) == "table" and type(nb.id) == "number" and not seenNb[nb.id] then
+          if type(nb) == "table" and type(nb.id) == "number" and not seenNb[nb.id] and not isDecoration(nb) then
             seenNb[nb.id] = true
             neighbors[#neighbors + 1] = nb.id
           end
@@ -1252,6 +1286,15 @@ function __poetoolkit_export_tree(requestedVersion, runtimeVer)
         ascendancyName = (node.ascendancyName and node.ascendancyName ~= "") and tostring(node.ascendancyName) or nil,
         classStartIndex = type(node.classStartIndex) == "number" and node.classStartIndex or nil,
         isAttributeChoice = (kind == "attribute") or nil,
+        -- Artwork: sprite keys resolved against art.sheets, sizes in tree units (PoB targetSize).
+        icon = type(node.icon) == "string" and node.icon or nil,
+        iconSize = sizeOf(node.targetSize),
+        frame = (type(node.overlay) == "table" and type(node.overlay.alloc) == "string") and {
+          alloc = node.overlay.alloc,
+          path = type(node.overlay.path) == "string" and node.overlay.path or node.overlay.alloc,
+          unalloc = type(node.overlay.unalloc) == "string" and node.overlay.unalloc or node.overlay.alloc,
+        } or nil,
+        frameSize = type(node.targetSize) == "table" and sizeOf(node.targetSize.overlay) or nil,
       }
       nodesOut[#nodesOut + 1] = entry
       nodeIndex[id] = node
@@ -1331,6 +1374,58 @@ function __poetoolkit_export_tree(requestedVersion, runtimeVer)
   end
   table.sort(classesOut, function(x, y) return x.id < y.id end)
 
+  -- Artwork manifest: upstream spriteCoords (sheet file -> key -> rect), frame sets per node type,
+  -- ascendancy portrait placements, and decoration placements. Sheets live next to tree.lua.
+  local sheetsOut = {}
+  local sheetCount = 0
+  if type(tree.spriteCoords) == "table" then
+    for sheet, entries in pairs(tree.spriteCoords) do
+      if type(sheet) == "string" and type(entries) == "table" then
+        local rects = {}
+        for key, r in pairs(entries) do
+          if type(key) == "string" and type(r) == "table" and type(r.w) == "number" then
+            rects[key] = { x = r.x, y = r.y, w = r.w, h = r.h }
+          end
+        end
+        sheetsOut[sheet] = rects
+        sheetCount = sheetCount + 1
+      end
+    end
+  end
+  local legacyDdsSheets = 0
+  if type(tree.ddsCoords) == "table" then
+    for _ in pairs(tree.ddsCoords) do legacyDdsSheets = legacyDdsSheets + 1 end
+  end
+  local overlaysOut = {}
+  if type(tree.nodeOverlay) == "table" then
+    for typ, o in pairs(tree.nodeOverlay) do
+      if type(typ) == "string" and type(o) == "table" and type(o.alloc) == "string" then
+        overlaysOut[typ] = { alloc = o.alloc, path = o.path or o.alloc, unalloc = o.unalloc or o.alloc }
+      end
+    end
+  end
+  local ascBackgroundsOut = {}
+  if type(tree.ascendNameMap) == "table" then
+    for name, data in pairs(tree.ascendNameMap) do
+      local asc = type(data) == "table" and data.ascendClass or nil
+      local bg = type(asc) == "table" and asc.background or nil
+      if type(name) == "string" and type(bg) == "table" and type(bg.image) == "string" then
+        ascBackgroundsOut[#ascBackgroundsOut + 1] = {
+          name = name,
+          image = bg.image,
+          x = bg.x or 0,
+          y = bg.y or 0,
+          width = bg.width or 0,
+          height = bg.height or 0,
+          replace = type(asc.replace) == "string" and asc.replace or nil,
+          replaceBy = type(asc.replaceBy) == "string" and asc.replaceBy or nil,
+        }
+      end
+    end
+  end
+  table.sort(ascBackgroundsOut, function(a, b) return a.name < b.name end)
+  table.sort(decorationsOut, function(a, b) return a.id < b.id end)
+
   return jsonEncode({
     version = tostring(ver),
     runtimeVersion = runtimeVer or tostring(__mainObject__.versionNumber or "unknown"),
@@ -1338,6 +1433,16 @@ function __poetoolkit_export_tree(requestedVersion, runtimeVer)
     nodes = nodesOut,
     edges = edgesOut,
     classes = classesOut,
+    art = {
+      sheets = sheetCount > 0 and sheetsOut or nil,
+      legacyDdsSheets = legacyDdsSheets,
+      nodeOverlays = overlaysOut,
+      ascendancyBackgrounds = ascBackgroundsOut,
+      decorations = decorationsOut,
+    },
+    diagnostics = {
+      nodeFlags = nodeFlags,
+    },
   })
 end
 `;
