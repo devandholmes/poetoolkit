@@ -576,7 +576,8 @@ export const useToolkitStore = create<ToolkitState>((set, get) => ({
           currentZone: ev.zoneName,
           activeStashRegex: shouldClear ? '' : state.activeStashRegex,
         }));
-      } else if (ev.type === 'level-up') {
+      } else if (ev.type === 'level-up' && ev.isOwnCharacter !== false) {
+        // Party members' level-ups (isOwnCharacter === false) neither move the level nor pulse the HUD.
         set({
           characterLevel: {
             characterName: ev.characterName,
@@ -1303,6 +1304,10 @@ export const useToolkitStore = create<ToolkitState>((set, get) => ({
       const status = await window.poetoolkit.pobInstallRuntimeUpdate();
       set({ pobRuntimeStatus: status, pobTreeGraph: null });
       if (status.updateStatus === 'ready') {
+        // Installing a release on purpose ends a pin, so automatic updates resume.
+        if (selectPluginConfig(get().plugins, POB_PLUGIN).pinnedRuntimeVersion) {
+          await get().updatePluginConfig(POB_PLUGIN.manifest.id, { pinnedRuntimeVersion: '' });
+        }
         get().showToast(
           `Updated & verified PathOfBuilding-PoE2 v${status.activeVersion}!`,
           'success',
@@ -1320,7 +1325,12 @@ export const useToolkitStore = create<ToolkitState>((set, get) => ({
       const status = await window.poetoolkit.pobRollbackRuntime(version);
       set({ pobRuntimeStatus: status, pobTreeGraph: null });
       if (status.updateStatus === 'ready') {
-        get().showToast(`Switched PoB runtime to v${status.activeVersion}`, 'info');
+        // A manual switch pins the version, so automatic installs do not undo it.
+        await get().updatePluginConfig(POB_PLUGIN.manifest.id, { pinnedRuntimeVersion: version });
+        get().showToast(
+          `Switched PoB runtime to v${status.activeVersion} and pinned it (unpin in Settings to resume automatic updates)`,
+          'info',
+        );
       } else if (status.updateStatus === 'error') {
         get().showToast(status.error ?? 'Rollback failed.', 'warn');
       }

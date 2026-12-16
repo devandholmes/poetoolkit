@@ -55,14 +55,20 @@ import type {
   PobBuildExportResult,
   PobBuildMutationResult,
 } from '../ipc-contract.js';
-import { PobLuaWorkerEngine, type IPobLuaEngine } from '../pob/pob-engine.js';
+import { isPobEngineError, PobLuaWorkerEngine, type IPobLuaEngine } from '../pob/pob-engine.js';
 import { fetchPobbInShareCode, uploadToPobbIn } from '../pob/pob-pobbin.js';
 import { PobRuntimeUpdater } from '../pob/pob-updater.js';
 
 export type { PobActiveBuildChangedPayload, PobBuildExportResult, PobBuildMutationResult };
 
-const POB_UPDATE_CHECK_TTL_MS = 12 * 60 * 60 * 1000;
+/** Minimum time between successful automatic update checks (conditional requests keep them cheap). */
+const POB_UPDATE_CHECK_TTL_MS = 6 * 60 * 60 * 1000;
+/** How often the periodic timer wakes up to see whether a check is due, plus random jitter. */
+const POB_PERIODIC_CHECK_MS = 60 * 60 * 1000;
+const POB_PERIODIC_CHECK_JITTER_MS = 10 * 60 * 1000;
 const POB_LAST_CHECK_KEY = 'pob:runtime:lastCheck';
+/** `kv_state` key of the character name learned from level-ups (see `handleLevelUp`). */
+const TRACKED_CHARACTER_KEY = 'plugin:pob:trackedCharacter';
 const POB_TREE_CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 /** Bump when the exported {@link PobTreeGraph} shape changes (2: artwork manifest, no decorations in nodes). */
 const POB_TREE_GRAPH_FORMAT = 2;
@@ -121,6 +127,8 @@ export class PobService {
   private disposed = false;
   /** Per-build background recalculation state (latest-wins, one calculation per build at a time). */
   private readonly recalcState = new Map<string, { running: boolean; dirty: boolean }>();
+  /** Timer of the next periodic update check (see `schedulePeriodicChecks`). */
+  private checkTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
     private readonly userDataDir: string,
@@ -166,33 +174,107 @@ export class PobService {
     const needsStart =
       this.engine.getWorkerState() !== 'ready' ||
       (loadedVersion !== undefined && loadedVersion !== active.version);
-    if (needsStart) {
-      this.callbacks.log?.('info', 'POB', 'worker:starting', {
-        version: active.version,
-        treeVersion: active.treeVersion,
-        isBundled: active.isBundled,
-      });
-      this.callbacks.onRuntimeStatus(this.updater.getStatus());
-      await this.engine.ensureStarted(active.installPath, active.version);
-      this.callbacks.onRuntimeStatus(this.updater.getStatus());
-      this.callbacks.log?.('info', 'POB', 'worker:ready', {
-        version: active.version,
-        treeVersion: active.treeVersion,
-      });
+    if (!needsStart) return active;
+    try {
+      await this.startWorker(active);
+      return active;
+    } catch (err) {
+      // A runtime that cannot boot (e.g. an upstream change the bridge does not handle) is
+      // remembered as rejected and the last verified runtime takes over, so PoB keeps working.
+      const fallback = await this.fallBackAfterBootFailure(active, err);
+      if (!fallback) throw err;
+      await this.startWorker(fallback);
+      return fallback;
     }
-    return active;
+  }
+
+  private async startWorker(runtime: PobRuntimeVersionRecord): Promise<void> {
+    this.callbacks.log?.('info', 'POB', 'worker:starting', {
+      version: runtime.version,
+      treeVersion: runtime.treeVersion,
+      isBundled: runtime.isBundled,
+    });
+    this.callbacks.onRuntimeStatus(this.updater.getStatus());
+    await this.engine.ensureStarted(runtime.installPath, runtime.version);
+    this.callbacks.onRuntimeStatus(this.updater.getStatus());
+    this.callbacks.log?.('info', 'POB', 'worker:ready', {
+      version: runtime.version,
+      treeVersion: runtime.treeVersion,
+    });
+  }
+
+  private async fallBackAfterBootFailure(
+    failed: PobRuntimeVersionRecord,
+    err: unknown,
+  ): Promise<PobRuntimeVersionRecord | null> {
+    if (this.disposed || !this.isPluginEnabled()) return null;
+    if (isPobEngineError(err, 'DISPOSED') || isPobEngineError(err, 'NOT_RUNNING')) return null;
+    const message = err instanceof Error ? err.message : String(err);
+    // Environment problems (WASM binary missing or modified) would fail for every runtime.
+    if (/Lua WASM|rainsi-lua|lua-5\.2\.4\.wasm/i.test(message)) return null;
+    const fallback = await this.updater.fallbackAfterBootFailure(failed.version, message);
+    this.callbacks.log?.('warn', 'POB', 'runtime:boot-failed', {
+      failedVersion: failed.version,
+      fallbackVersion: fallback?.version ?? null,
+      error: message,
+    });
+    if (fallback) this.localDb.clearApiCache('pob-tree');
+    return fallback;
+  }
+
+  private isPinned(): boolean {
+    return this.getConfig().pinnedRuntimeVersion.trim() !== '';
+  }
+
+  /**
+   * Runs one throttled background update check (and, when enabled and not pinned, an automatic
+   * install). Skips silently while the plugin is disabled, checks are off, or the last check is
+   * still fresh (or a GitHub rate limit has not reset yet).
+   */
+  async runScheduledUpdateCheck(): Promise<void> {
+    if (this.disposed || !this.isPluginEnabled()) return;
+    const cfg = this.getConfig();
+    if (!cfg.autoCheckRuntimeUpdates || this.localDb.getCachedApi(POB_LAST_CHECK_KEY)) return;
+    const status = await this.checkRuntimeUpdate();
+    if (
+      cfg.autoInstallRuntimeUpdates &&
+      !this.isPinned() &&
+      status.updateStatus === 'update-available' &&
+      !this.disposed &&
+      this.isPluginEnabled()
+    ) {
+      await this.installRuntimeUpdate({ automatic: true });
+    }
+  }
+
+  /** Re-runs {@link PobService.runScheduledUpdateCheck} about hourly while the app stays open. */
+  private schedulePeriodicChecks(): void {
+    if (this.checkTimer || this.disposed) return;
+    const jitter = Math.floor(Math.random() * POB_PERIODIC_CHECK_JITTER_MS);
+    this.checkTimer = setTimeout(() => {
+      this.checkTimer = null;
+      void this.runScheduledUpdateCheck()
+        .catch((err: unknown) => {
+          this.callbacks.log?.('warn', 'POB', 'runtime:periodic-check:error', {
+            error: err instanceof Error ? err.message : String(err),
+          });
+        })
+        .finally(() => this.schedulePeriodicChecks());
+    }, POB_PERIODIC_CHECK_MS + jitter);
+    this.checkTimer.unref?.();
   }
 
   /**
    * Runs non-blocking startup maintenance: ensures the offline fallback archive is extracted,
-   * synchronizes the clipboard observer, and runs the throttled GitHub Releases check when enabled.
+   * synchronizes the clipboard observer, runs the throttled GitHub Releases check when enabled,
+   * and schedules periodic re-checks while the app stays open.
    */
   async runStartupMaintenance(): Promise<void> {
     if (this.disposed || !this.isPluginEnabled()) return;
 
     try {
       await this.updater.sweepStaleWorkDirs();
-      if (await this.updater.refreshBundledFallback()) {
+      if (await this.updater.refreshBundledFallback({ allowActivateNewer: !this.isPinned() })) {
         // The bundled runtime on disk changed (app update): reload the worker and tree graphs.
         this.engine.dispose();
         this.localDb.clearApiCache('pob-tree');
@@ -208,24 +290,14 @@ export class PobService {
 
     this.syncClipboardObserver();
 
-    const cfg = this.getConfig();
-    if (cfg.autoCheckRuntimeUpdates && !this.localDb.getCachedApi(POB_LAST_CHECK_KEY)) {
-      try {
-        const status = await this.checkRuntimeUpdate();
-        if (
-          cfg.autoInstallRuntimeUpdates &&
-          status.updateStatus === 'update-available' &&
-          !this.disposed &&
-          this.isPluginEnabled()
-        ) {
-          await this.installRuntimeUpdate();
-        }
-      } catch (err) {
-        this.callbacks.log?.('warn', 'POB', 'runtime:startup-check:error', {
-          error: err instanceof Error ? err.message : String(err),
-        });
-      }
+    try {
+      await this.runScheduledUpdateCheck();
+    } catch (err) {
+      this.callbacks.log?.('warn', 'POB', 'runtime:startup-check:error', {
+        error: err instanceof Error ? err.message : String(err),
+      });
     }
+    this.schedulePeriodicChecks();
   }
 
   private assertUsable(): void {
@@ -299,10 +371,11 @@ export class PobService {
   }
 
   /** Downloads, smoke-verifies, and atomically activates the latest upstream PoB release. */
-  async installRuntimeUpdate(): Promise<PobRuntimeStatus> {
+  async installRuntimeUpdate(options: { automatic?: boolean } = {}): Promise<PobRuntimeStatus> {
     const prevVersion = this.updater.getStatus().activeVersion;
     const status = await this.updater.installLatestUpdate({
       canStartWorker: () => !this.disposed && this.isPluginEnabled(),
+      automatic: options.automatic,
     });
     if (status.activeVersion && status.activeVersion !== prevVersion) {
       this.localDb.clearApiCache('pob-tree');
@@ -943,18 +1016,55 @@ export class PobService {
     return this.updater.getArtReport(active.version, treeVersion || active.treeVersion);
   }
 
-  /** Records a `Client.txt` level-up event in dev logs for progression guidance telemetry. */
-  handleLevelUp(event: { characterName: string; className: string; level: number }): void {
+  /**
+   * Decides whether a `Client.txt` level-up belongs to the player (party members' level-ups are
+   * logged too) and records it in dev logs.
+   *
+   * Uses the configured `trackedCharacterName`; otherwise a name learned from the first level-up
+   * whose class or ascendancy matches the active build; with no build to compare, the level-up is
+   * accepted but nothing is learned.
+   *
+   * @param event - Parsed level-up line.
+   * @returns `true` when it is the player's own character.
+   */
+  handleLevelUp(event: { characterName: string; className: string; level: number }): boolean {
+    const isOwnCharacter = this.isOwnCharacter(event);
     this.callbacks.log?.('info', 'POB', 'gamelog:level-up', {
       className: event.className,
       level: event.level,
+      isOwnCharacter,
     });
+    return isOwnCharacter;
+  }
+
+  /** Character name learned from a level-up matching the active build (see {@link PobService.handleLevelUp}). */
+  getTrackedCharacterName(): string | null {
+    const configured = this.getConfig().trackedCharacterName.trim();
+    return configured || this.localDb.getJson<string>(TRACKED_CHARACTER_KEY);
+  }
+
+  private isOwnCharacter(event: { characterName: string; className: string }): boolean {
+    const name = event.characterName.trim();
+    const tracked = this.getTrackedCharacterName();
+    if (tracked) return tracked.toLowerCase() === name.toLowerCase();
+    const build = this.localDb.getActivePobBuild();
+    if (!build) return true;
+    const cls = event.className.trim().toLowerCase();
+    const matches = [build.doc.className, build.doc.ascendancyName].some(
+      (n) => Boolean(n) && n !== 'None' && n.toLowerCase() === cls,
+    );
+    if (matches && name) this.localDb.setJson(TRACKED_CHARACTER_KEY, name);
+    return matches;
   }
 
   /** Stops the clipboard observer and terminates the headless Lua worker. */
   dispose(): void {
     this.disposed = true;
     this.stopClipboardObserver();
+    if (this.checkTimer) {
+      clearTimeout(this.checkTimer);
+      this.checkTimer = null;
+    }
     this.recalcState.clear();
     this.engine.dispose();
   }

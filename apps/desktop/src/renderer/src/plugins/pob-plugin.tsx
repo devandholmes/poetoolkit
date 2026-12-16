@@ -45,6 +45,7 @@ function PobSettingsTab({
   } = useToolkitStore();
 
   const [repoDraft, setRepoDraft] = useState(config.upstreamRepo);
+  const [characterDraft, setCharacterDraft] = useState(config.trackedCharacterName);
   const art = pobRuntimeStatus.artReport;
 
   // The full report (issue codes, samples, fix hints) is meant to be pasted to a maintainer or an
@@ -114,8 +115,30 @@ function PobSettingsTab({
                 Tree {pobRuntimeStatus.activeTreeVersion}
               </span>
             )}
+            {config.pinnedRuntimeVersion && (
+              <span className="inline-flex items-center gap-1 rounded bg-amber-500/15 px-2 py-0.5 font-mono text-[10px] text-amber-200 ring-1 ring-amber-500/40">
+                Pinned v{config.pinnedRuntimeVersion}
+                <button
+                  type="button"
+                  title="Resume automatic updates"
+                  onClick={() => void onUpdateConfig({ pinnedRuntimeVersion: '' })}
+                  className="font-sans font-semibold text-amber-100 underline-offset-2 hover:underline"
+                >
+                  Unpin
+                </button>
+              </span>
+            )}
           </div>
         </div>
+
+        {pobRuntimeStatus.rejectedRelease && (
+          <div className="rounded-lg border border-red-500/35 bg-red-500/10 px-2.5 py-1.5 text-[11px] text-red-200">
+            v{pobRuntimeStatus.rejectedRelease.version} was rejected and automatic updates skip it:{' '}
+            {pobRuntimeStatus.rejectedRelease.reason}
+            {pobRuntimeStatus.latestVersion === pobRuntimeStatus.rejectedRelease.version &&
+              ' Installing it manually retries it.'}
+          </div>
+        )}
 
         <div className="flex flex-wrap items-center gap-2">
           <input
@@ -400,6 +423,25 @@ function PobSettingsTab({
                 void onUpdateConfig({ autoPasteNodeSearchToGame: e.target.checked })
               }
               className="h-4 w-4 accent-sky-500"
+            />
+          </label>
+
+          <label className="block rounded-xl border border-zinc-800/80 bg-obsidian-950/60 px-3 py-2">
+            <span className="text-[11px] text-zinc-300">
+              Your character name (party members&apos; level-ups are ignored)
+            </span>
+            <input
+              value={characterDraft}
+              onChange={(e) => setCharacterDraft(e.target.value)}
+              onBlur={() => {
+                const trimmed = characterDraft.trim();
+                if (trimmed !== config.trackedCharacterName) {
+                  void onUpdateConfig({ trackedCharacterName: trimmed });
+                }
+              }}
+              maxLength={64}
+              placeholder="Learned from your first level-up that matches the active build"
+              className="mt-1 w-full rounded-lg border border-zinc-800 bg-obsidian-950 px-2.5 py-1 text-[11px] text-zinc-200 focus:border-amber-500/50 focus:outline-none"
             />
           </label>
 

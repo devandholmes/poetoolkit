@@ -81,4 +81,12 @@ headless engine. Usual causes:
   files outside the allowlist in `packages/core/src/pob/runtime-files.ts`.
 
 Until a fix ships, users keep the last verified runtime: the updater never activates a release that
-fails verification.
+fails verification, remembers it as rejected (Settings shows the reason; automatic installs skip it,
+a manual install retries it), and if an active runtime later fails to boot it switches back to the
+last verified one by itself.
+
+## Pinning
+
+Activating a version from Settings → Path of Building pins it (`pinnedRuntimeVersion`): automatic
+installs and newer bundled snapshots do not switch away from it until **Unpin** is pressed or a
+release is installed manually.

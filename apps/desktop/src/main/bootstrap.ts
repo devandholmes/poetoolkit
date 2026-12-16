@@ -186,9 +186,11 @@ export async function bootstrap(resources: MainResources): Promise<void> {
       },
       readClipboardText: () => clipboard.readText(),
       isSyntheticClipboardActive: () => Boolean(nativeBridge.input.isSyntheticClipboardActive?.()),
+      // Only in-game copies matter: never read the system clipboard while PoE 2 is not running
+      // or not in front (companion mode), so copies in other apps are never inspected.
       shouldObserveClipboard: () => {
         const st = nativeBridge.overlay.getStatus();
-        return st.gameFocused || st.mode === 'companion' || st.mode === 'interactive';
+        return st.gameFocused || (st.gameAttached && st.mode === 'interactive');
       },
       log,
       debug: debug.enabled,

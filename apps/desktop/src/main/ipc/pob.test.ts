@@ -365,6 +365,95 @@ describe('pob:* IPC handlers + PobService', () => {
     ).rejects.toThrow(/too large/);
   });
 
+  it('falls back to the last verified runtime when the active one fails to boot', async () => {
+    const fs = await import('node:fs');
+    const olderDir = `${t.tmpDir}/pob-runtime/0.25.0`;
+    fs.mkdirSync(`${olderDir}/src`, { recursive: true });
+    fs.writeFileSync(`${olderDir}/src/Launch.lua`, '-- test', 'utf8');
+    t.ctx.localDb.upsertPobRuntimeVersion({
+      version: '0.25.0',
+      tagName: 'v0.25.0',
+      archiveSha256: 'a',
+      manifestSha256: 'b',
+      treeVersion: '1_0',
+      installPath: olderDir,
+      smokePassed: true,
+      isActive: false,
+      isBundled: false,
+      installedAtMs: 1,
+    });
+    vi.mocked(fakeEngine.ensureStarted).mockRejectedValueOnce(new Error('Launch.lua:12: unexpected symbol'));
+
+    const runtime = await t.ctx.services.pob.ensureEngineReady();
+    expect(runtime.version).toBe('0.25.0');
+    expect(fakeEngine.ensureStarted).toHaveBeenLastCalledWith(olderDir, '0.25.0');
+    expect(t.ctx.localDb.getActivePobRuntimeVersion()?.version).toBe('0.25.0');
+    expect(t.ctx.services.pob.getRuntimeStatus().rejectedRelease?.version).toBe('0.26.0');
+
+    // Shutting down (or a broken WASM binary) never triggers a fallback.
+    const { PobEngineError } = await import('../pob/pob-engine.js');
+    vi.mocked(fakeEngine.ensureStarted).mockRejectedValueOnce(new PobEngineError('DISPOSED', 'disposed'));
+    fakeEngine.dispose();
+    await expect(t.ctx.services.pob.ensureEngineReady()).rejects.toThrow('disposed');
+    vi.mocked(fakeEngine.ensureStarted).mockRejectedValueOnce(new Error('Refusing to load Lua WASM binary'));
+    await expect(t.ctx.services.pob.ensureEngineReady()).rejects.toThrow(/Lua WASM/);
+    expect(t.ctx.localDb.getActivePobRuntimeVersion()?.version).toBe('0.25.0');
+  });
+
+  it('runs scheduled update checks hourly and never auto-installs over a pin', async () => {
+    vi.useFakeTimers();
+    try {
+      const pob = t.ctx.services.pob;
+      const available = { ...pob.getRuntimeStatus(), updateStatus: 'update-available' as const };
+      const check = vi.spyOn(pob, 'checkRuntimeUpdate').mockResolvedValue(available);
+      const install = vi.spyOn(pob, 'installRuntimeUpdate').mockResolvedValue(available);
+      await t.ctx.registry.updatePluginConfig('pob', { autoInstallRuntimeUpdates: true, pinnedRuntimeVersion: '0.26.0' });
+
+      await pob.runStartupMaintenance();
+      expect(check).toHaveBeenCalledTimes(1);
+      expect(install).not.toHaveBeenCalled();
+
+      await t.ctx.registry.updatePluginConfig('pob', { pinnedRuntimeVersion: '' });
+      await vi.advanceTimersByTimeAsync(71 * 60 * 1000);
+      expect(check).toHaveBeenCalledTimes(2);
+      expect(install).toHaveBeenCalledWith({ automatic: true });
+
+      // A fresh "last checked" marker skips the network until it expires.
+      t.ctx.localDb.setCachedApi('pob:runtime:lastCheck', 'pob', {}, 60 * 60 * 1000);
+      await vi.advanceTimersByTimeAsync(71 * 60 * 1000);
+      expect(check).toHaveBeenCalledTimes(2);
+
+      pob.dispose();
+      t.ctx.localDb.clearApiCache('pob');
+      await vi.advanceTimersByTimeAsync(3 * 71 * 60 * 1000);
+      expect(check).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("counts only the player's own level-ups", async () => {
+    const pob = t.ctx.services.pob;
+    // No build yet: accepted, nothing learned.
+    expect(pob.handleLevelUp({ characterName: 'Anyone', className: 'Titan', level: 2 })).toBe(true);
+    expect(pob.getTrackedCharacterName()).toBeNull();
+
+    await invokeIpc('pob:createBuild', { name: 'LA', className: 'Ranger', ascendancyName: 'Deadeye' });
+    // A party member with another class is ignored and not learned.
+    expect(pob.handleLevelUp({ characterName: 'PartyFriend', className: 'Titan', level: 40 })).toBe(false);
+    // The first level-up matching the build's ascendancy is learned as the player.
+    expect(pob.handleLevelUp({ characterName: 'ArrowQueen', className: 'Deadeye', level: 41 })).toBe(true);
+    expect(pob.getTrackedCharacterName()).toBe('ArrowQueen');
+    // From then on, only that name counts, even with a matching class.
+    expect(pob.handleLevelUp({ characterName: 'OtherDeadeye', className: 'Deadeye', level: 50 })).toBe(false);
+    expect(pob.handleLevelUp({ characterName: 'arrowqueen', className: 'Deadeye', level: 42 })).toBe(true);
+
+    // A configured name overrides the learned one.
+    await t.ctx.registry.updatePluginConfig('pob', { trackedCharacterName: 'PartyFriend' });
+    expect(pob.handleLevelUp({ characterName: 'PartyFriend', className: 'Titan', level: 41 })).toBe(true);
+    expect(pob.handleLevelUp({ characterName: 'ArrowQueen', className: 'Deadeye', level: 43 })).toBe(false);
+  });
+
   it('refuses to start the worker after the service is disposed', async () => {
     t.ctx.services.pob.dispose();
     await expect(t.ctx.services.pob.ensureEngineReady()).rejects.toThrow(/shut down/);

@@ -428,6 +428,61 @@ describe('PobRuntimeUpdater', () => {
     expect(res.error).toContain('Smoke verification failed');
     expect(res.activeVersion).toBe('bundled');
     expect(engine.ensureStarted).not.toHaveBeenCalled();
+    expect(res.rejectedRelease).toMatchObject({ version: '0.99.0' });
+    expect(updater.getRejectedRelease('0.99.0')?.reason).toContain('Smoke verification failed');
+
+    // Automatic installs skip the rejected release without downloading it again...
+    const downloads = () => fetcher.mock.calls.filter(([u]) => u.includes('zipball')).length;
+    const before = downloads();
+    const auto = await updater.installLatestUpdate({ automatic: true });
+    expect(auto.error).toMatch(/rejected earlier/);
+    expect(downloads()).toBe(before);
+    expect((await updater.checkForUpdates()).rejectedRelease?.version).toBe('0.99.0');
+
+    // ...while a manual install clears the rejection and retries.
+    vi.mocked(engine.runIsolatedSmokeProbe).mockResolvedValueOnce({ ok: true, reasons: [], treeVersion: '1_0' });
+    const manual = await updater.installLatestUpdate();
+    expect(downloads()).toBe(before + 1);
+    expect(manual.updateStatus).toBe('ready');
+    expect(manual.rejectedRelease).toBeUndefined();
+    expect(updater.getRejectedRelease('0.99.0')).toBeNull();
+  });
+
+  it('falls back to the last verified runtime when the active one fails to boot', async () => {
+    const tmp = makeTempDir('pob-boot-fallback-');
+    const db = makeDb();
+    const remoteZip = makeMinimalPobArchive('repo-root/', '1_0', { manifestVersion: '0.26.0' });
+    const fetcher = vi.fn<FetchLike>(async (url) =>
+      url.includes('/releases/latest') ? jsonResponse(RELEASE_JSON('v0.26.0')) : binaryResponse(remoteZip),
+    );
+    const updater = new PobRuntimeUpdater(tmp, db, fetcher, createFakeEngine(), () => '', vi.fn(), writeBundle(tmp));
+    await updater.ensureActiveRuntimeInstalled();
+    await updater.installLatestUpdate();
+    expect(db.getActivePobRuntimeVersion()?.version).toBe('0.26.0');
+
+    const fallback = await updater.fallbackAfterBootFailure('0.26.0', 'attempt to index a nil value');
+    expect(fallback?.version).toBe('0.25.0');
+    expect(db.getActivePobRuntimeVersion()?.version).toBe('0.25.0');
+    expect(updater.getRejectedRelease('0.26.0')?.reason).toContain('Failed to start');
+    expect(updater.getStatus().detail).toMatch(/switched back to v0\.25\.0/);
+
+    // With nothing else verified, activation is left alone.
+    expect(await updater.fallbackAfterBootFailure('0.25.0', 'boom')).toBeNull();
+    expect(db.getActivePobRuntimeVersion()?.version).toBe('0.25.0');
+    expect(updater.getStatus().error).toMatch(/no other verified runtime/);
+  });
+
+  it('keeps a pinned runtime active when a newer bundle ships, but still extracts it', async () => {
+    const tmp = makeTempDir('pob-pinned-bundle-');
+    const db = makeDb();
+    const engine = createFakeEngine();
+    const updater = new PobRuntimeUpdater(tmp, db, vi.fn<FetchLike>(), engine, () => '', vi.fn(), writeBundle(tmp));
+    await updater.ensureActiveRuntimeInstalled();
+    fs.mkdirSync(path.join(tmp, 'next'));
+    const next = new PobRuntimeUpdater(tmp, db, vi.fn<FetchLike>(), engine, () => '', vi.fn(), writeBundle(path.join(tmp, 'next'), '0.27.0'));
+    expect(await next.refreshBundledFallback({ allowActivateNewer: false })).toBe(true);
+    expect(db.getActivePobRuntimeVersion()?.version).toBe('0.25.0');
+    expect(db.listPobRuntimeVersions().map((v) => v.version).sort()).toEqual(['0.25.0', '0.27.0']);
   });
 
   it('rejects archives whose files do not match the upstream manifest', async () => {

@@ -761,6 +761,18 @@ export interface PobRuntimeStatus {
   downloadedBytes?: number;
   /** Summary of the latest passive tree artwork drift report for the active runtime. */
   artReport?: PobTreeArtReportSummary;
+  /**
+   * Release (or installed runtime) that failed verification or failed to start; automatic installs
+   * skip it until it is installed manually.
+   */
+  rejectedRelease?: {
+    /** Runtime version. */
+    version: string;
+    /** Why it was rejected. */
+    reason: string;
+    /** When it was rejected (epoch ms). */
+    atMs: number;
+  };
   /** Earliest epoch milliseconds the next automatic check may run (e.g. after a rate limit). */
   nextCheckAfterMs?: number;
 }

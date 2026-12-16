@@ -292,7 +292,18 @@ export type GameLogEvent =
   | { type: 'zone-entered'; zoneName: string; timestamp: string }
   | { type: 'vendor-interaction'; npcName: string; timestamp: string }
   | { type: 'whisper'; direction: 'from' | 'to'; player: string; message: string; timestamp: string }
-  | { type: 'level-up'; characterName: string; className: string; level: number; timestamp: string }
+  | {
+      type: 'level-up';
+      characterName: string;
+      className: string;
+      level: number;
+      timestamp: string;
+      /**
+       * Set by the host: `false` when the line is a party member's level-up (Client.txt logs those
+       * too), `true` for the player's own character, absent when not determined.
+       */
+      isOwnCharacter?: boolean;
+    }
   | { type: 'log-attached'; path: string }
   | { type: 'log-error'; message: string };
 

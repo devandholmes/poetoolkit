@@ -29,10 +29,20 @@ export const PobPluginConfigSchema = z.object({
   autoPasteNodeSearchToGame: z.boolean().default(false),
   /** Translucent backdrop opacity for the full-viewport Passive Tree Overlay (0.20–0.92) */
   treeOverlayOpacity: z.number().min(0.2).max(0.92).default(0.68),
-  /** Automatically check PathOfBuildingCommunity/PathOfBuilding-PoE2 for newer releases on startup */
+  /** Automatically check PathOfBuildingCommunity/PathOfBuilding-PoE2 for newer releases on startup and every few hours */
   autoCheckRuntimeUpdates: z.boolean().default(true),
   /** Automatically download, smoke-verify, and activate newer PoB-PoE2 releases in the background */
   autoInstallRuntimeUpdates: z.boolean().default(false),
+  /**
+   * Runtime version to stay on (e.g. after a rollback); while set, nothing switches versions
+   * automatically. Empty string = follow the latest verified release.
+   */
+  pinnedRuntimeVersion: z.string().max(32).default(''),
+  /**
+   * Name of your character, used to ignore level-ups of party members in `Client.txt`. Empty string
+   * = learn it from the first level-up whose class matches the active build.
+   */
+  trackedCharacterName: z.string().max(64).default(''),
   /** Upstream GitHub repository slug (`owner/repo`) for Lua calculation engine and TreeData updates */
   upstreamRepo: z.string().min(3).default(POB_UPSTREAM_GITHUB_REPO),
 });

@@ -106,5 +106,21 @@ describe('subscribeBridgeEvents', () => {
       level: 47,
     });
     expect(t.services.pob.handleLevelUp).toHaveBeenCalledWith(levelEvent);
+    expect(t.sent()).toContainEqual(['event:gameLog', { ...levelEvent, isOwnCharacter: true }]);
+  });
+
+  it("ignores party members' level-ups for the tracked character level", async () => {
+    await setup();
+    vi.mocked(t.services.pob.handleLevelUp).mockReturnValueOnce(false);
+    const partyEvent: GameLogEvent = {
+      type: 'level-up',
+      characterName: 'PartyFriend',
+      className: 'Titan',
+      level: 60,
+      timestamp: '2026/12/15 10:06:00',
+    };
+    t.emitGameLog(partyEvent);
+    expect(t.ctx.state.characterLevel).toBeNull();
+    expect(t.sent()).toContainEqual(['event:gameLog', { ...partyEvent, isOwnCharacter: false }]);
   });
 });

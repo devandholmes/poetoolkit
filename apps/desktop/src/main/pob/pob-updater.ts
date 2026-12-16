@@ -145,6 +145,28 @@ export interface PobRuntimeActivationOptions {
    * the plugin was disabled meanwhile) to record the activation without starting a worker.
    */
   canStartWorker?: () => boolean;
+  /**
+   * `true` for background (automatic) installs: releases rejected earlier are skipped. A manual
+   * install clears the rejection and retries.
+   */
+  automatic?: boolean;
+}
+
+/** A failure that would repeat on retry because the release itself is bad (remembered). */
+class ReleaseRejectedError extends Error {}
+
+/** A release (or installed runtime) that failed verification or failed to start. */
+export interface PobRejectedRelease {
+  /** Runtime version. */
+  version: string;
+  /** Why it was rejected. */
+  reason: string;
+  /** When it was rejected (epoch ms). */
+  atMs: number;
+}
+
+function rejectedKey(version: string): string {
+  return `plugin:pob:runtime:rejected:${version}`;
 }
 
 /**
@@ -337,9 +359,11 @@ export class PobRuntimeUpdater {
    * artwork). A newer bundle becomes active only when it is newer than the active runtime; a
    * refreshed bundle of the same version keeps its current activation.
    *
+   * @param options - `allowActivateNewer: false` keeps the active runtime (e.g. pinned) and only
+   *   extracts a newer bundle.
    * @returns `true` when the bundled runtime on disk changed.
    */
-  async refreshBundledFallback(): Promise<boolean> {
+  async refreshBundledFallback(options: { allowActivateNewer?: boolean } = {}): Promise<boolean> {
     const bundled = this.resolveBundle();
     if (!bundled) return false;
     const meta = await this.readBundleMeta(bundled);
@@ -360,7 +384,10 @@ export class PobRuntimeUpdater {
         isSemverLike(active.version) &&
         compareSemver(meta.version, active.version) > 0);
     if (!sameVersion && !newerThanActive) return false;
-    const activate = sameVersion ? sameVersion.isActive || !active : newerThanActive;
+    // A pinned runtime stays active: a newer bundle is still extracted (ready to switch to).
+    const activate = sameVersion
+      ? sameVersion.isActive || !active
+      : newerThanActive && (!active || (options.allowActivateNewer ?? true));
     const rec = await this.runExclusive('fallback', () => this.installBundle(bundled, { activate }));
     return rec !== null;
   }
@@ -573,6 +600,7 @@ export class PobRuntimeUpdater {
         latestReleaseUrl: release.releaseUrl,
         checkedAtMs: Date.now(),
         nextCheckAfterMs: undefined,
+        rejectedRelease: isNewer ? (this.getRejectedRelease(release.version) ?? undefined) : undefined,
         detail: isNewer
           ? `New upstream PathOfBuilding-PoE2 v${release.version} is available.`
           : `PoB-PoE2 runtime is up to date (v${active!.version}).`,
@@ -601,6 +629,16 @@ export class PobRuntimeUpdater {
         error: 'Blocked PoB runtime download from non-GitHub or insecure URL.',
       });
     }
+
+    const rejected = this.getRejectedRelease(release.version);
+    if (rejected && options.automatic) {
+      return this.emitStatus({
+        updateStatus: 'error',
+        rejectedRelease: rejected,
+        error: `v${release.version} was rejected earlier (${rejected.reason}); install it manually to retry.`,
+      });
+    }
+    if (rejected) this.clearRejectedRelease(release.version);
 
     // Already installed and verified: activate it instead of re-downloading (and never delete the
     // directory the live worker may be reading from).
@@ -643,9 +681,13 @@ export class PobRuntimeUpdater {
       const extracted = await extractPobRuntimeZipFile(zipPath, stagingDir, {
         stripTopLevelDir: true,
         requireManifestVersion: release.version,
+      }).catch((err: unknown) => {
+        const message = err instanceof Error ? err.message : String(err);
+        // A manifest mismatch is a property of the release; CRC/truncation errors may be transient.
+        throw /manifest\.xml/i.test(message) ? new ReleaseRejectedError(message) : err;
       });
       if (extracted.fileCount < 10) {
-        throw new Error(`Extracted archive contained too few PoB files (${extracted.fileCount}).`);
+        throw new ReleaseRejectedError(`Extracted archive contained too few PoB files (${extracted.fileCount}).`);
       }
 
       this.emitStatus({
@@ -655,7 +697,7 @@ export class PobRuntimeUpdater {
       });
       const smoke = await this.engine.runIsolatedSmokeProbe(stagingDir, release.version);
       if (!smoke.ok) {
-        throw new Error(`Smoke verification failed: ${smoke.reasons.join('; ')}`);
+        throw new ReleaseRejectedError(`Smoke verification failed: ${smoke.reasons.join('; ')}`);
       }
 
       await this.swapIntoPlace(stagingDir, finalDir);
@@ -683,7 +725,7 @@ export class PobRuntimeUpdater {
           await this.engine.ensureStarted(record.installPath, record.version);
         } catch (err) {
           if (previous) this.localDb.setActivePobRuntimeVersion(previous.version);
-          throw new Error(
+          throw new ReleaseRejectedError(
             `v${record.version} passed verification but failed to start: ${err instanceof Error ? err.message : String(err)}`,
           );
         }
@@ -694,19 +736,80 @@ export class PobRuntimeUpdater {
       return this.emitStatus({
         updateStatus: 'ready',
         downloadPercent: 100,
+        rejectedRelease: undefined,
         detail: `Updated & verified PathOfBuilding-PoE2 v${record.version} (tree ${record.treeVersion}, ${
           record.manifestVerifiedFiles ?? 0
         } files verified${record.commitSha ? `, commit ${record.commitSha}` : ''}).`,
       });
     } catch (err) {
       await removeDirWithRetry(stagingDir);
-      return this.emitStatus({
-        updateStatus: 'error',
-        error: err instanceof Error ? err.message : 'PoB runtime update failed.',
-      });
+      const message = err instanceof Error ? err.message : 'PoB runtime update failed.';
+      const rejectedRelease =
+        err instanceof ReleaseRejectedError ? this.markRejected(release.version, message) : undefined;
+      return this.emitStatus({ updateStatus: 'error', error: message, rejectedRelease });
     } finally {
       await fs.promises.rm(zipPath, { force: true }).catch(() => undefined);
     }
+  }
+
+  /**
+   * Returns the rejection recorded for a version, if any.
+   *
+   * @param version - Runtime version.
+   * @returns The rejection, or `null`.
+   */
+  getRejectedRelease(version: string): PobRejectedRelease | null {
+    return this.localDb.getJson<PobRejectedRelease>(rejectedKey(version));
+  }
+
+  private markRejected(version: string, reason: string): PobRejectedRelease {
+    const rejected: PobRejectedRelease = { version, reason: reason.slice(0, 500), atMs: Date.now() };
+    this.localDb.setJson(rejectedKey(version), rejected);
+    return rejected;
+  }
+
+  private clearRejectedRelease(version: string): void {
+    this.localDb.deleteKey(rejectedKey(version));
+  }
+
+  /**
+   * Handles an active runtime that fails to boot: remembers it as rejected and activates the most
+   * recently installed other runtime that passed verification and was not rejected.
+   *
+   * @param failedVersion - Version that failed to start.
+   * @param reason - Boot error message.
+   * @returns The runtime now active, or `null` when there is no fallback (activation unchanged).
+   */
+  async fallbackAfterBootFailure(failedVersion: string, reason: string): Promise<PobRuntimeVersionRecord | null> {
+    return this.runExclusive(`boot-fallback:${failedVersion}`, async () => {
+      const rejected = this.markRejected(failedVersion, `Failed to start: ${reason}`);
+      const candidate = this.localDb
+        .listPobRuntimeVersions()
+        .find(
+          (v) =>
+            v.version !== failedVersion &&
+            v.smokePassed &&
+            this.hasLaunchScript(v) &&
+            !this.getRejectedRelease(v.version),
+        );
+      if (!candidate) {
+        this.emitStatus({
+          updateStatus: 'error',
+          rejectedRelease: rejected,
+          error: `PoB runtime v${failedVersion} failed to start and no other verified runtime is installed: ${reason}`,
+        });
+        return null;
+      }
+      this.localDb.setActivePobRuntimeVersion(candidate.version);
+      this.emitStatus({
+        updateStatus: 'ready',
+        error: undefined,
+        rejectedRelease: rejected,
+        artReport: this.storedArtSummary(candidate),
+        detail: `PoB runtime v${failedVersion} failed to start; switched back to v${candidate.version}.`,
+      });
+      return { ...candidate, isActive: true };
+    });
   }
 
   /** Streams `url` to `destPath` and returns the SHA-256 of the downloaded bytes. */
