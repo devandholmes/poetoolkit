@@ -763,15 +763,24 @@ local function rawToB64(data)
   return table.concat(out)
 end
 local function b64ToRaw(data)
+  if type(data) ~= "string" then return "" end
+  -- Guard WASM linear memory against pathological Base64 amplification.
+  if #data > 8 * 1024 * 1024 then error("Inflate/Base64 payload exceeds 8 MB WASM safety limit") end
   data = data:gsub("[^A-Za-z0-9+/=]", "")
   local out = {}
+  local chunk = {}
   for i = 1, #data, 4 do
     local c1, c2, c3, c4 = data:sub(i, i), data:sub(i + 1, i + 1), data:sub(i + 2, i + 2), data:sub(i + 3, i + 3)
     local n = (b64dec[c1] or 0) * 262144 + (b64dec[c2] or 0) * 4096 + (b64dec[c3] or 0) * 64 + (b64dec[c4] or 0)
-    out[#out + 1] = string.char(math.floor(n / 65536) % 256)
-    if c3 ~= "=" then out[#out + 1] = string.char(math.floor(n / 256) % 256) end
-    if c4 ~= "=" then out[#out + 1] = string.char(n % 256) end
+    chunk[#chunk + 1] = string.char(math.floor(n / 65536) % 256)
+    if c3 ~= "=" then chunk[#chunk + 1] = string.char(math.floor(n / 256) % 256) end
+    if c4 ~= "=" then chunk[#chunk + 1] = string.char(n % 256) end
+    if #chunk >= 2048 then
+      out[#out + 1] = table.concat(chunk)
+      chunk = {}
+    end
   end
+  if #chunk > 0 then out[#out + 1] = table.concat(chunk) end
   return table.concat(out)
 end
 function Deflate(raw) return raw and b64ToRaw(__host_deflateB64(rawToB64(raw))) or "" end
@@ -999,20 +1008,24 @@ local function jsonEncode(val)
   elseif t == "string" then
     return jsonEscapeStr(val)
   elseif t == "table" then
+    local mt = getmetatable(val)
+    local forceObj = mt and mt.__poetoolkit_json_object == true
     local n = #val
-    local isArr = true
-    if n == 0 then
-      for _ in pairs(val) do isArr = false; break end
-    else
-      local cnt = 0
-      for k in pairs(val) do
-        cnt = cnt + 1
-        if type(k) ~= "number" or k < 1 or k > n or math.floor(k) ~= k then
-          isArr = false
-          break
+    local isArr = not forceObj
+    if isArr then
+      if n == 0 then
+        for _ in pairs(val) do isArr = false; break end
+      else
+        local cnt = 0
+        for k in pairs(val) do
+          cnt = cnt + 1
+          if type(k) ~= "number" or k < 1 or k > n or math.floor(k) ~= k then
+            isArr = false
+            break
+          end
         end
+        if cnt ~= n then isArr = false end
       end
-      if cnt ~= n then isArr = false end
     end
     local parts = {}
     if isArr then
@@ -1075,17 +1088,24 @@ local function extractSummary(runtimeVer, durationMs)
   if fullDps == 0 then fullDps = combinedDps end
 
   local skillBreakdown = {}
+  local mainSkillRef = build and build.calcsTab and build.calcsTab.mainEnv and build.calcsTab.mainEnv.player and build.calcsTab.mainEnv.player.mainSkill
   if build and build.calcsTab and build.calcsTab.mainEnv and build.calcsTab.mainEnv.player and build.calcsTab.mainEnv.player.activeSkillList then
     for _, sk in ipairs(build.calcsTab.mainEnv.player.activeSkillList) do
       local skName = sk.activeEffect and sk.activeEffect.grantedEffect and sk.activeEffect.grantedEffect.name
       if skName and sk.skillData then
+        local isMain = (sk == mainSkillRef)
+        local skOut = isMain and out or (type(sk.output) == "table" and sk.output or nil)
+        local skHit = skOut and safeNum(skOut.TotalDPS) or 0
+        local skDot = skOut and (safeNum(skOut.TotalDotDPS) + safeNum(skOut.BleedDPS) + safeNum(skOut.IgniteDPS) + safeNum(skOut.PoisonDPS)) or 0
+        local skCombined = skOut and safeNum(skOut.CombinedDPS, skHit + skDot) or 0
+        if skCombined == 0 and skHit > 0 then skCombined = skHit end
         skillBreakdown[#skillBreakdown + 1] = {
           name = skName,
-          dps = combinedDps,
-          hitDps = totalDps,
-          dotDps = dotDps,
-          averageHit = safeNum(out.AverageDamage),
-          speed = safeNum(out.Speed),
+          dps = isMain and combinedDps or skCombined,
+          hitDps = isMain and totalDps or skHit,
+          dotDps = isMain and dotDps or skDot,
+          averageHit = skOut and safeNum(skOut.AverageDamage) or 0,
+          speed = skOut and safeNum(skOut.Speed) or 0,
         }
         if #skillBreakdown >= 8 then break end
       end
@@ -1274,6 +1294,7 @@ function __poetoolkit_export_tree(requestedVersion, runtimeVer)
 
       local entry = {
         id = id,
+        stringId = (type(node.stringId) == "string" and node.stringId ~= "") and node.stringId or nil,
         name = tostring(node.dn or node.name or ("Node " .. tostring(id))),
         kind = kind,
         x = math.floor(node.x * 10 + 0.5) / 10,
@@ -1357,6 +1378,7 @@ function __poetoolkit_export_tree(requestedVersion, runtimeVer)
               ascs[#ascs + 1] = {
                 id = ascId,
                 name = tostring(asc.name or ("Ascendancy " .. tostring(ascId))),
+                internalId = (type(asc.internalId) == "string" and asc.internalId ~= "") and asc.internalId or nil,
                 startNodeId = type(asc.startNodeId) == "number" and asc.startNodeId or nil,
               }
             end
@@ -1376,12 +1398,13 @@ function __poetoolkit_export_tree(requestedVersion, runtimeVer)
 
   -- Artwork manifest: upstream spriteCoords (sheet file -> key -> rect), frame sets per node type,
   -- ascendancy portrait placements, and decoration placements. Sheets live next to tree.lua.
-  local sheetsOut = {}
+  local jsonObjMt = { __poetoolkit_json_object = true }
+  local sheetsOut = setmetatable({}, jsonObjMt)
   local sheetCount = 0
   if type(tree.spriteCoords) == "table" then
     for sheet, entries in pairs(tree.spriteCoords) do
       if type(sheet) == "string" and type(entries) == "table" then
-        local rects = {}
+        local rects = setmetatable({}, jsonObjMt)
         for key, r in pairs(entries) do
           if type(key) == "string" and type(r) == "table" and type(r.w) == "number" then
             rects[key] = { x = r.x, y = r.y, w = r.w, h = r.h }
@@ -1396,7 +1419,7 @@ function __poetoolkit_export_tree(requestedVersion, runtimeVer)
   if type(tree.ddsCoords) == "table" then
     for _ in pairs(tree.ddsCoords) do legacyDdsSheets = legacyDdsSheets + 1 end
   end
-  local overlaysOut = {}
+  local overlaysOut = setmetatable({}, jsonObjMt)
   if type(tree.nodeOverlay) == "table" then
     for typ, o in pairs(tree.nodeOverlay) do
       if type(typ) == "string" and type(o) == "table" and type(o.alloc) == "string" then
@@ -1404,6 +1427,7 @@ function __poetoolkit_export_tree(requestedVersion, runtimeVer)
       end
     end
   end
+  setmetatable(nodeFlags, jsonObjMt)
   local ascBackgroundsOut = {}
   if type(tree.ascendNameMap) == "table" then
     for name, data in pairs(tree.ascendNameMap) do
@@ -1443,6 +1467,95 @@ function __poetoolkit_export_tree(requestedVersion, runtimeVer)
     diagnostics = {
       nodeFlags = nodeFlags,
     },
+  })
+end
+
+function __poetoolkit_export_planner_catalog(runtimeVer)
+  local jsonObjMt = { __poetoolkit_json_object = true }
+  local d = _G.data
+  if type(d) ~= "table" then
+    return jsonEncode({
+      runtimeVersion = runtimeVer or "unknown",
+      gems = {},
+      uniques = {},
+      inventorySlots = setmetatable({}, jsonObjMt),
+    })
+  end
+
+  local gemsOut = {}
+  local seenGameId = {}
+  if type(d.gems) == "table" then
+    for gemId, g in pairs(d.gems) do
+      if type(gemId) == "string" and type(g) == "table" and type(g.gameId) == "string" and g.gameId ~= "" then
+        local gKey = g.gameId:lower()
+        if not seenGameId[gKey] then
+          seenGameId[gKey] = true
+          local tags = type(g.tags) == "table" and g.tags or {}
+          gemsOut[#gemsOut + 1] = {
+            gemId = gemId,
+            gameId = g.gameId,
+            name = tostring(g.name or g.baseTypeName or gemId),
+            variantId = (type(g.variantId) == "string" and g.variantId ~= "") and g.variantId or nil,
+            grantedEffectId = (type(g.grantedEffectId) == "string" and g.grantedEffectId ~= "") and g.grantedEffectId or nil,
+            baseTypeName = (type(g.baseTypeName) == "string" and g.baseTypeName ~= "") and g.baseTypeName or nil,
+            isSupport = tags.support == true,
+            isMeta = tags.meta == true,
+          }
+        end
+      end
+    end
+  end
+  table.sort(gemsOut, function(a, b) return a.gameId < b.gameId end)
+
+  local uniquesOut = {}
+  local seenUnique = {}
+  if type(d.uniques) == "table" then
+    for _, list in pairs(d.uniques) do
+      if type(list) == "table" then
+        for _, raw in ipairs(list) do
+          if type(raw) == "string" then
+            local cleaned = raw:gsub("\r\n", "\n"):gsub("^%s+", ""):gsub("%s+$", "")
+            local nl1 = cleaned:find("\n", 1, true)
+            if nl1 then
+              local uName = cleaned:sub(1, nl1 - 1):gsub("^%s+", ""):gsub("%s+$", "")
+              local rest = cleaned:sub(nl1 + 1)
+              local nl2 = rest:find("\n", 1, true)
+              local baseType = (nl2 and rest:sub(1, nl2 - 1) or rest):gsub("^%s+", ""):gsub("%s+$", "")
+              local key = uName:lower()
+              if uName ~= "" and not seenUnique[key] then
+                seenUnique[key] = true
+                uniquesOut[#uniquesOut + 1] = {
+                  name = uName,
+                  baseType = baseType,
+                  rawText = "Rarity: Unique\n" .. cleaned,
+                }
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+  table.sort(uniquesOut, function(a, b) return a.name < b.name end)
+
+  local slotsOut = setmetatable({}, jsonObjMt)
+  if type(d.buildFileInventorySlotMap) == "table" then
+    for pobSlot, info in pairs(d.buildFileInventorySlotMap) do
+      if type(pobSlot) == "string" and type(info) == "table" and type(info.id) == "string" then
+        slotsOut[pobSlot] = {
+          inventoryId = info.id,
+          slotX = type(info.slot_x) == "number" and info.slot_x or 0,
+          slotY = type(info.slot_y) == "number" and info.slot_y or 0,
+        }
+      end
+    end
+  end
+
+  return jsonEncode({
+    runtimeVersion = runtimeVer or tostring(__mainObject__ and __mainObject__.versionNumber or "unknown"),
+    gems = gemsOut,
+    uniques = uniquesOut,
+    inventorySlots = slotsOut,
   })
 end
 `;

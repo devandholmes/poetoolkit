@@ -22,9 +22,13 @@ import {
   decodePobShareCode,
   encodePobShareCode,
   equipItemOnBuildDocument,
+  exportPobBuildStagesToInGameJson,
+  exportPobBuildToInGameJson,
+  importInGameBuildJsonToPob,
   normalizeClipboardItemForPob,
   parsePobbInUrl,
   parsePobXml,
+  POB_INGAME_BUILD_MAX_BYTES,
   POB_XML_MAX_BYTES,
   PobBuildDocumentSchema,
   prepareClipboardItemForPob,
@@ -34,6 +38,8 @@ import {
   type DebugLogLevel,
   type DebugLogScope,
   type FetchLike,
+  type InGameBuildCodecContext,
+  type InGameBuildExportResult,
   type PobAttributeChoice,
   type PobBuildDocument,
   type PobBuildSnapshotRecord,
@@ -41,6 +47,7 @@ import {
   type PobItemDeltaResult,
   type PobNodeDeltaResult,
   type PobPassiveTreeEdit,
+  type PobPlannerCatalog,
   type PobPluginConfig,
   type PobRuntimeStatus,
   type PobRuntimeVersionRecord,
@@ -49,11 +56,20 @@ import {
   type PobTreeGraph,
   type PobZlibCodec,
 } from '@poetoolkit/core';
-import type { LocalSqliteStore, StoredPobBuildRecord } from '@poetoolkit/native-os';
+import {
+  resolveBuildPlannerDirectory,
+  writeInGameBuildFileAtomic,
+  type LocalSqliteStore,
+  type StoredPobBuildRecord,
+} from '@poetoolkit/native-os';
 import type {
   PobActiveBuildChangedPayload,
   PobBuildExportResult,
   PobBuildMutationResult,
+  PobBuildPlannerDirInfo,
+  PobSyncedBuildPlannerFile,
+  PobSyncToBuildPlannerRequest,
+  PobSyncToBuildPlannerResult,
 } from '../ipc-contract.js';
 import { isPobEngineError, PobLuaWorkerEngine, type IPobLuaEngine } from '../pob/pob-engine.js';
 import { fetchPobbInShareCode, uploadToPobbIn } from '../pob/pob-pobbin.js';
@@ -70,8 +86,11 @@ const POB_LAST_CHECK_KEY = 'pob:runtime:lastCheck';
 /** `kv_state` key of the character name learned from level-ups (see `handleLevelUp`). */
 const TRACKED_CHARACTER_KEY = 'plugin:pob:trackedCharacter';
 const POB_TREE_CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
-/** Bump when the exported {@link PobTreeGraph} shape changes (2: artwork manifest, no decorations in nodes). */
-const POB_TREE_GRAPH_FORMAT = 2;
+/** Bump when the exported {@link PobTreeGraph} shape changes (3: node stringId & ascendancy internalId). */
+const POB_TREE_GRAPH_FORMAT = 3;
+/** Bump when the exported {@link PobPlannerCatalog} shape changes. */
+const POB_PLANNER_CATALOG_FORMAT = 1;
+const POB_AUTO_SYNC_DEBOUNCE_MS = 800;
 const CLIPBOARD_POLL_MS = 250;
 
 const NODE_ZLIB_CODEC: PobZlibCodec = {
@@ -99,6 +118,8 @@ export interface PobServiceCallbacks {
   onActiveBuildChanged: (payload: PobActiveBuildChangedPayload) => void;
   /** Reads plain text from the OS clipboard (defaults to empty string when omitted). */
   readClipboardText?: () => string;
+  /** Returns the platform default PoE 2 `BuildPlanner` folder (from `nativeBridge.paths`). */
+  getDefaultBuildPlannerDir?: () => string;
   /** Returns `true` while PoEToolkit itself is driving synthetic clipboard capture. */
   isSyntheticClipboardActive?: () => boolean;
   /** Returns `true` when clipboard auto-compare should inspect user copies. */
@@ -109,6 +130,8 @@ export interface PobServiceCallbacks {
   engine?: IPobLuaEngine;
   /** Optional override for bundled offline fallback path (used by tests). */
   bundledFallbackOverride?: { zipPath: string; metaPath?: string } | null;
+  /** Called when boot fallback switches away from a broken pinned runtime so the stale pin can be cleared. */
+  onClearRuntimePin?: (failedVersion: string) => void;
   /** Enables verbose worker diagnostics. */
   debug?: boolean;
 }
@@ -122,13 +145,17 @@ export class PobService {
   private readonly updater: PobRuntimeUpdater;
   private clipboardTimer: ReturnType<typeof setInterval> | null = null;
   private lastClipboardHash = '';
+  private clipboardSeeded = false;
   private clipboardEvalInFlight = false;
   private pendingClipboardText: string | null = null;
   private disposed = false;
+  private startupMaintenanceRan = false;
   /** Per-build background recalculation state (latest-wins, one calculation per build at a time). */
   private readonly recalcState = new Map<string, { running: boolean; dirty: boolean }>();
   /** Timer of the next periodic update check (see `schedulePeriodicChecks`). */
   private checkTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Debounce timer for automatic `.build` sync into PoE 2's `BuildPlanner` folder. */
+  private autoSyncTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
     private readonly userDataDir: string,
@@ -218,7 +245,12 @@ export class PobService {
       fallbackVersion: fallback?.version ?? null,
       error: message,
     });
-    if (fallback) this.localDb.clearApiCache('pob-tree');
+    if (fallback) {
+      this.localDb.clearApiCache('pob-tree');
+      if (this.getConfig().pinnedRuntimeVersion.trim().toLowerCase() === failed.version.toLowerCase()) {
+        this.callbacks.onClearRuntimePin?.(failed.version);
+      }
+    }
     return fallback;
   }
 
@@ -233,13 +265,14 @@ export class PobService {
    */
   async runScheduledUpdateCheck(): Promise<void> {
     if (this.disposed || !this.isPluginEnabled()) return;
-    const cfg = this.getConfig();
-    if (!cfg.autoCheckRuntimeUpdates || this.localDb.getCachedApi(POB_LAST_CHECK_KEY)) return;
+    if (!this.getConfig().autoCheckRuntimeUpdates || this.localDb.getCachedApi(POB_LAST_CHECK_KEY)) return;
     const status = await this.checkRuntimeUpdate();
+    const latestCfg = this.getConfig();
     if (
-      cfg.autoInstallRuntimeUpdates &&
+      latestCfg.autoInstallRuntimeUpdates &&
       !this.isPinned() &&
       status.updateStatus === 'update-available' &&
+      !status.rejectedRelease &&
       !this.disposed &&
       this.isPluginEnabled()
     ) {
@@ -249,7 +282,7 @@ export class PobService {
 
   /** Re-runs {@link PobService.runScheduledUpdateCheck} about hourly while the app stays open. */
   private schedulePeriodicChecks(): void {
-    if (this.checkTimer || this.disposed) return;
+    if (this.checkTimer || this.disposed || !this.isPluginEnabled()) return;
     const jitter = Math.floor(Math.random() * POB_PERIODIC_CHECK_JITTER_MS);
     this.checkTimer = setTimeout(() => {
       this.checkTimer = null;
@@ -264,6 +297,13 @@ export class PobService {
     this.checkTimer.unref?.();
   }
 
+  private stopPeriodicChecks(): void {
+    if (this.checkTimer) {
+      clearTimeout(this.checkTimer);
+      this.checkTimer = null;
+    }
+  }
+
   /**
    * Runs non-blocking startup maintenance: ensures the offline fallback archive is extracted,
    * synchronizes the clipboard observer, runs the throttled GitHub Releases check when enabled,
@@ -271,6 +311,7 @@ export class PobService {
    */
   async runStartupMaintenance(): Promise<void> {
     if (this.disposed || !this.isPluginEnabled()) return;
+    this.startupMaintenanceRan = true;
 
     try {
       await this.updater.sweepStaleWorkDirs();
@@ -297,7 +338,9 @@ export class PobService {
         error: err instanceof Error ? err.message : String(err),
       });
     }
-    this.schedulePeriodicChecks();
+    if (!this.disposed && this.isPluginEnabled()) {
+      this.schedulePeriodicChecks();
+    }
   }
 
   private assertUsable(): void {
@@ -311,14 +354,19 @@ export class PobService {
 
   /**
    * Reacts immediately to enabling, disabling, or reconfiguring the `pob` plugin: disabling stops
-   * the clipboard observer and terminates the Lua worker immediately; enabling syncs the clipboard
-   * observer with the latest config.
+   * the clipboard observer, periodic update checks, and Lua worker immediately; enabling syncs
+   * the clipboard observer and ensures startup maintenance / periodic checks are active.
    */
   syncRuntimeWithPluginState(): void {
     const enabled = this.isPluginEnabled();
     if (!enabled) {
       const hadWorker = this.engine.getWorkerState() !== 'stopped';
       this.stopClipboardObserver();
+      this.stopPeriodicChecks();
+      if (this.autoSyncTimer) {
+        clearTimeout(this.autoSyncTimer);
+        this.autoSyncTimer = null;
+      }
       this.engine.dispose();
       if (hadWorker) {
         this.callbacks.log?.('info', 'POB', 'plugin:disabled:disposed-worker');
@@ -326,7 +374,12 @@ export class PobService {
       this.callbacks.onRuntimeStatus(this.updater.getStatus());
       return;
     }
+    if (!this.startupMaintenanceRan) {
+      void this.runStartupMaintenance();
+      return;
+    }
     this.syncClipboardObserver();
+    this.schedulePeriodicChecks();
   }
 
   /** Starts or stops the clipboard observer to match the current plugin config and enablement. */
@@ -337,9 +390,16 @@ export class PobService {
     }
     if (this.clipboardTimer) return;
 
-    // Seed hash from current clipboard so pre-existing clipboard text does not trigger a popup at startup
-    const initialText = this.safeReadClipboard();
-    this.lastClipboardHash = initialText ? this.sha256(initialText) : '';
+    // Only read the clipboard right now when observation is currently allowed (PoE 2 focused);
+    // otherwise seed lazily on the first focused poll tick so non-game clipboard text is never read.
+    if (!this.callbacks.shouldObserveClipboard || this.callbacks.shouldObserveClipboard()) {
+      const initialText = this.safeReadClipboard();
+      this.lastClipboardHash = initialText ? this.sha256(initialText) : '';
+      this.clipboardSeeded = true;
+    } else {
+      this.lastClipboardHash = '';
+      this.clipboardSeeded = false;
+    }
 
     this.clipboardTimer = setInterval(() => {
       this.pollClipboardOnce();
@@ -455,7 +515,14 @@ export class PobService {
       createdAtMs: inputDoc.createdAtMs || Date.now(),
     });
     const xml = serializePobXml(parsed);
+    if (Buffer.byteLength(xml, 'utf8') > POB_XML_MAX_BYTES) {
+      throw new Error(`Serialized build XML exceeds ${Math.round(POB_XML_MAX_BYTES / 1048576)} MB limit.`);
+    }
     this.localDb.savePobBuild(parsed, xml, { isActive: options?.setActive });
+
+    if (this.getConfig().autoSyncBuildPlanner && this.isPluginEnabled() && !this.disposed) {
+      this.scheduleAutoSyncBuildPlanner(parsed.id);
+    }
 
     const recalculate = options?.recalculate ?? true;
     if (recalculate === 'background') {
@@ -515,6 +582,7 @@ export class PobService {
     const state = { running: true, dirty: false };
     this.recalcState.set(buildId, state);
     void (async () => {
+      let consecutiveErrors = 0;
       try {
         do {
           state.dirty = false;
@@ -523,16 +591,23 @@ export class PobService {
           try {
             await this.ensureEngineReady();
             const summary = await this.engine.calculateBuild(rec.xmlText);
+            consecutiveErrors = 0;
             if (this.persistSummaryIfCurrent(buildId, rec.xmlText, summary)) {
               this.emitActiveBuildSnapshot(this.localDb.listPobBuilds());
             } else {
               state.dirty = true;
             }
           } catch (err) {
+            consecutiveErrors++;
             this.callbacks.log?.('warn', 'POB', 'build:recalculate:error', {
               error: err instanceof Error ? err.message : String(err),
             });
-            break;
+            // If a newer edit arrived while this run failed, allow one retry for the fresher XML;
+            // otherwise notify the renderer so `summaryPending` clears instead of hanging forever.
+            if (!state.dirty || consecutiveErrors >= 2) {
+              this.emitActiveBuildSnapshot(this.localDb.listPobBuilds());
+              break;
+            }
           }
         } while (state.dirty && !this.disposed);
       } finally {
@@ -585,6 +660,8 @@ export class PobService {
     if (!rec) {
       throw new Error(`Build "${id}" could not be loaded; its saved data is unreadable.`);
     }
+    // Reset any auto-learned character name when switching builds so alt characters are recognized.
+    this.localDb.deleteKey(TRACKED_CHARACTER_KEY);
     let summary = rec.summary;
     const warnings: string[] = [];
     if (!summary) {
@@ -607,19 +684,48 @@ export class PobService {
   }
 
   /**
-   * Imports a PoB 2 build from a share code, raw `<PathOfBuilding2>` XML, or `pobb.in` share URL,
-   * persists it to SQLite, and runs a full upstream Lua calculation.
+   * Imports a PoB 2 build from a share code, raw `<PathOfBuilding2>` XML, `pobb.in` share URL,
+   * or PoE 2 native `.build` JSON document, persists it to SQLite, and runs a full upstream Lua calculation.
    */
   async importBuild(params: {
-    mode: 'code' | 'xml' | 'pobbin';
+    mode: 'code' | 'xml' | 'pobbin' | 'ingame-json';
     input: string;
     name?: string;
     activate?: boolean;
   }): Promise<PobBuildMutationResult> {
     const trimmed = params.input.trim();
     if (!trimmed) {
-      throw new Error('Paste a PoB 2 share code, XML document, or pobb.in link to import.');
+      throw new Error('Paste a PoB 2 share code, XML document, pobb.in link, or .build JSON to import.');
     }
+
+    const isInGameJson = params.mode === 'ingame-json' || (params.mode === 'code' && trimmed.startsWith('{'));
+    if (isInGameJson) {
+      if (Buffer.byteLength(trimmed, 'utf8') > POB_INGAME_BUILD_MAX_BYTES) {
+        throw new Error(`In-game .build file is too large (limit ${Math.round(POB_INGAME_BUILD_MAX_BYTES / 1048576)} MB).`);
+      }
+      const ctx = await this.loadInGameCodecContext();
+      const imported = importInGameBuildJsonToPob(trimmed, ctx, {
+        id: `pob_${crypto.randomUUID().slice(0, 12)}`,
+        name: params.name?.trim() || undefined,
+        defaultTreeVersion: this.updater.getStatus().activeTreeVersion ?? '1_0',
+      });
+      this.callbacks.log?.('info', 'POB', 'build:imported', {
+        mode: 'ingame-json',
+        className: imported.doc.className,
+        ascendancyName: imported.doc.ascendancyName,
+        level: imported.doc.level,
+        items: imported.doc.items.length,
+        skills: imported.doc.skillGroups.length,
+        warnings: imported.warnings.length,
+      });
+      const saved = await this.saveBuild(imported.doc, { setActive: params.activate ?? true, recalculate: true });
+      const mergedWarnings = [...imported.warnings, ...(saved.warnings ?? [])];
+      return {
+        ...saved,
+        warnings: mergedWarnings.length > 0 ? mergedWarnings : undefined,
+      };
+    }
+
     if (trimmed.length > POB_XML_MAX_BYTES) {
       throw new Error(`Build import is too large (limit ${Math.round(POB_XML_MAX_BYTES / 1048576)} MB).`);
     }
@@ -631,6 +737,9 @@ export class PobService {
     if (params.mode === 'pobbin' || detectedPobbIn) {
       const fetched = await fetchPobbInShareCode(trimmed, this.fetcher, this.localDb);
       sourceUrl = fetched.canonicalUrl;
+      if (Buffer.byteLength(fetched.shareCode, 'utf8') > POB_XML_MAX_BYTES) {
+        throw new Error(`Build import is too large (limit ${Math.round(POB_XML_MAX_BYTES / 1048576)} MB).`);
+      }
       xmlText = fetched.shareCode.startsWith('<')
         ? fetched.shareCode
         : decodePobShareCode(fetched.shareCode, NODE_ZLIB_CODEC);
@@ -658,11 +767,24 @@ export class PobService {
     return this.saveBuild(doc, { setActive: params.activate ?? true, recalculate: true });
   }
 
-  /** Exports a saved PoB 2 build as a share code, formatted `<PathOfBuilding2>` XML, or `pobb.in` URL. */
+  /** Exports a saved PoB 2 build as a share code, formatted `<PathOfBuilding2>` XML, `pobb.in` URL, or `.build` JSON. */
   async exportBuild(params: {
     buildId: string;
-    format: 'code' | 'xml' | 'pobbin';
+    format: 'code' | 'xml' | 'pobbin' | 'ingame-json';
+    specIndex?: number;
   }): Promise<PobBuildExportResult> {
+    if (params.format === 'ingame-json') {
+      const exported = await this.exportInGameBuild({
+        buildId: params.buildId,
+        specIndex: params.specIndex,
+      });
+      return {
+        format: 'ingame-json',
+        payload: exported.json,
+        suggestedFilename: exported.suggestedFilename,
+        warnings: exported.warnings.length > 0 ? exported.warnings : undefined,
+      };
+    }
     const rec = this.localDb.getPobBuild(params.buildId);
     if (!rec) {
       throw new Error(`Build "${params.buildId}" was not found.`);
@@ -677,6 +799,230 @@ export class PobService {
     }
     const uploaded = await uploadToPobbIn(shareCode, this.fetcher);
     return { format: 'pobbin', payload: uploaded.url, url: uploaded.url };
+  }
+
+  /** Returns the effective and default PoE 2 `BuildPlanner` directories. */
+  getBuildPlannerDirInfo(): PobBuildPlannerDirInfo {
+    const defaultDir = path.resolve(
+      this.callbacks.getDefaultBuildPlannerDir?.() ??
+        path.join(this.userDataDir, 'BuildPlanner'),
+    );
+    const override = this.getConfig().buildPlannerDirOverride.trim();
+    const resolvedDir = resolveBuildPlannerDirectory(
+      { getBuildPlannerDirectory: () => defaultDir },
+      override,
+    );
+    return {
+      resolvedDir,
+      defaultDir,
+      isCustom: Boolean(override),
+    };
+  }
+
+  /** Exports one build stage or progression snapshot to PoE 2's native `.build` JSON format. */
+  async exportInGameBuild(params: {
+    buildId: string;
+    specIndex?: number;
+    snapshotId?: string;
+    includeStageInName?: boolean;
+    author?: string;
+  }): Promise<InGameBuildExportResult> {
+    const rec = this.localDb.getPobBuild(params.buildId);
+    if (!rec) {
+      throw new Error(`Build "${params.buildId}" was not found.`);
+    }
+
+    let targetDoc = rec.doc;
+    let nameOverride: string | undefined;
+    let includeStage = params.includeStageInName;
+
+    if (params.snapshotId) {
+      const snap = this.localDb
+        .listPobBuildSnapshots(rec.doc.id)
+        .find((s) => s.id === params.snapshotId);
+      if (!snap) {
+        throw new Error(`Snapshot "${params.snapshotId}" was not found.`);
+      }
+      targetDoc = parsePobXml(snap.xmlText, {
+        id: rec.doc.id,
+        name: rec.doc.name,
+        sourceUrl: rec.doc.sourceUrl,
+      });
+      nameOverride = `${rec.doc.name} - ${snap.label}`;
+      includeStage = false;
+    }
+
+    const specIdx = params.specIndex ?? targetDoc.activeSpecIndex;
+    const clampedSpec = targetDoc.treeSpecs[Math.max(0, Math.min(specIdx, Math.max(0, targetDoc.treeSpecs.length - 1)))];
+    const ctx = await this.loadInGameCodecContext(clampedSpec?.treeVersion);
+
+    return exportPobBuildToInGameJson(targetDoc, ctx, {
+      specIndex: params.specIndex,
+      includeStageInName: includeStage,
+      nameOverride,
+      author: params.author,
+    });
+  }
+
+  /**
+   * Atomically writes one stage, all stages (`allSpecs: true`), or a progression snapshot of a
+   * build directly into PoE 2's watched `BuildPlanner` folder as `.build` JSON file(s).
+   */
+  async syncBuildToInGamePlanner(
+    params: PobSyncToBuildPlannerRequest,
+  ): Promise<PobSyncToBuildPlannerResult> {
+    const rec = this.localDb.getPobBuild(params.buildId);
+    if (!rec) {
+      throw new Error(`Build "${params.buildId}" was not found.`);
+    }
+
+    const { resolvedDir } = this.getBuildPlannerDirInfo();
+    const writtenFiles: PobSyncedBuildPlannerFile[] = [];
+    const allWarnings: string[] = [];
+
+    if (params.snapshotId) {
+      const exported = await this.exportInGameBuild({
+        buildId: rec.doc.id,
+        snapshotId: params.snapshotId,
+        author: params.author,
+      });
+      const written = await writeInGameBuildFileAtomic(
+        resolvedDir,
+        exported.suggestedFilename,
+        exported.json,
+      );
+      writtenFiles.push({
+        filename: written.filename,
+        filePath: written.filePath,
+        stageTitle: exported.build.name,
+        specIndex: -1,
+        bytesWritten: written.bytesWritten,
+        counts: exported.counts,
+      });
+      allWarnings.push(...exported.warnings);
+    } else if (params.allSpecs) {
+      const treeVersions = new Set(rec.doc.treeSpecs.map((s) => s.treeVersion).filter(Boolean));
+      const primaryTreeVersion =
+        treeVersions.size === 1
+          ? [...treeVersions][0]
+          : (rec.doc.treeSpecs[rec.doc.activeSpecIndex]?.treeVersion ?? undefined);
+      const ctx = await this.loadInGameCodecContext(primaryTreeVersion);
+      const stageExports = exportPobBuildStagesToInGameJson(rec.doc, ctx, {
+        author: params.author,
+      });
+
+      for (const stage of stageExports) {
+        const written = await writeInGameBuildFileAtomic(
+          resolvedDir,
+          stage.suggestedFilename,
+          stage.json,
+        );
+        writtenFiles.push({
+          filename: written.filename,
+          filePath: written.filePath,
+          stageTitle: stage.stageTitle,
+          specIndex: stage.specIndex,
+          bytesWritten: written.bytesWritten,
+          counts: stage.counts,
+        });
+        for (const w of stage.warnings) {
+          const tagged = stageExports.length > 1 ? `[${stage.stageTitle}] ${w}` : w;
+          if (!allWarnings.includes(tagged)) allWarnings.push(tagged);
+        }
+      }
+    } else {
+      const includeStageInName =
+        params.specIndex !== undefined && rec.doc.treeSpecs.length > 1;
+      const exported = await this.exportInGameBuild({
+        buildId: rec.doc.id,
+        specIndex: params.specIndex,
+        includeStageInName,
+        author: params.author,
+      });
+      const written = await writeInGameBuildFileAtomic(
+        resolvedDir,
+        exported.suggestedFilename,
+        exported.json,
+      );
+      writtenFiles.push({
+        filename: written.filename,
+        filePath: written.filePath,
+        stageTitle: exported.stageTitle,
+        specIndex: exported.specIndex,
+        bytesWritten: written.bytesWritten,
+        counts: exported.counts,
+      });
+      allWarnings.push(...exported.warnings);
+    }
+
+    // Never log local filesystem paths (AGENTS.md logging and privacy invariant).
+    this.callbacks.log?.('info', 'POB', 'build-planner:synced', {
+      fileCount: writtenFiles.length,
+      allSpecs: Boolean(params.allSpecs),
+      warnings: allWarnings.length,
+    });
+
+    return {
+      ok: true,
+      targetDir: resolvedDir,
+      files: writtenFiles,
+      warnings: allWarnings,
+    };
+  }
+
+  /**
+   * Returns the upstream gem, unique, and inventory-slot catalog for `.build` JSON conversion,
+   * served from SQLite `api_cache` when available and exported from Lua on cache miss.
+   */
+  async getPlannerCatalog(): Promise<PobPlannerCatalog> {
+    const active = await this.updater.ensureActiveRuntimeInstalled();
+    if (!active) {
+      throw new Error('No PathOfBuilding-PoE2 runtime is installed.');
+    }
+    const cacheKey = `pob:catalog:v${POB_PLANNER_CATALOG_FORMAT}:${active.version}:${active.manifestSha256.slice(0, 12)}`;
+    const cached = this.localDb.getCachedApi<PobPlannerCatalog>(cacheKey);
+    if (cached && Array.isArray(cached.gems) && cached.gems.length > 0) {
+      return cached;
+    }
+
+    await this.ensureEngineReady();
+    if (!this.engine.getPlannerCatalog) {
+      return { runtimeVersion: active.version, gems: [], uniques: [] };
+    }
+    const running = this.updater.getActiveRuntimeRecord() ?? active;
+    const runningKey = `pob:catalog:v${POB_PLANNER_CATALOG_FORMAT}:${running.version}:${running.manifestSha256.slice(0, 12)}`;
+    const catalog = await this.engine.getPlannerCatalog();
+    if (catalog.gems.length > 0) {
+      this.localDb.setCachedApi(runningKey, 'pob-tree', catalog, POB_TREE_CACHE_TTL_MS);
+    }
+    return catalog;
+  }
+
+  private async loadInGameCodecContext(treeVersion?: string): Promise<InGameBuildCodecContext> {
+    const [treeGraph, catalog] = await Promise.all([
+      this.getTreeGraph(treeVersion).catch(() => null),
+      this.getPlannerCatalog().catch(() => null),
+    ]);
+    return { treeGraph, catalog };
+  }
+
+  private scheduleAutoSyncBuildPlanner(buildId: string): void {
+    if (this.autoSyncTimer) {
+      clearTimeout(this.autoSyncTimer);
+    }
+    this.autoSyncTimer = setTimeout(() => {
+      this.autoSyncTimer = null;
+      if (this.disposed || !this.isPluginEnabled() || !this.getConfig().autoSyncBuildPlanner) {
+        return;
+      }
+      // Sync all stages (produces `<BuildName>.build` for 1-stage builds and `<BuildName> - <Stage>.build` for multi-stage builds)
+      void this.syncBuildToInGamePlanner({ buildId, allSpecs: true }).catch((err: unknown) => {
+        this.callbacks.log?.('warn', 'POB', 'build-planner:auto-sync:error', {
+          error: err instanceof Error ? err.message : String(err),
+        });
+      });
+    }, POB_AUTO_SYNC_DEBOUNCE_MS);
+    this.autoSyncTimer.unref?.();
   }
 
   /** Freezes the current build state into `pob_build_snapshots`. */
@@ -849,6 +1195,15 @@ export class PobService {
     if (edit) {
       nextSpec = applyPobPassiveTreeEdit(nextSpec, edit);
     }
+    // Clear any stale <URL> from an imported build when passives are modified.
+    if (
+      params.allocatedNodes !== undefined ||
+      params.weaponSet1Nodes !== undefined ||
+      params.weaponSet2Nodes !== undefined ||
+      edit !== null
+    ) {
+      nextSpec = { ...nextSpec, url: undefined };
+    }
     specs[targetIdx] = nextSpec;
 
     const nextDoc: PobBuildDocument = {
@@ -967,10 +1322,14 @@ export class PobService {
     }
 
     await this.ensureEngineReady();
-    const graph = await this.engine.getTreeGraph(targetVersion);
+    // Re-read the active runtime AFTER boot in case boot-fallback switched to another version.
+    const running = this.updater.getActiveRuntimeRecord() ?? active;
+    const runningVersion = treeVersion || running.treeVersion || '1_0';
+    const runningCacheKey = `pob:tree:v${POB_TREE_GRAPH_FORMAT}:${running.version}:${running.manifestSha256.slice(0, 12)}:${runningVersion}`;
+    const graph = await this.engine.getTreeGraph(runningVersion);
     if (graph.nodes.length > 0) {
-      this.localDb.setCachedApi(cacheKey, 'pob-tree', graph, POB_TREE_CACHE_TTL_MS);
-      await this.reportTreeArtwork(active.installPath, graph);
+      this.localDb.setCachedApi(runningCacheKey, 'pob-tree', graph, POB_TREE_CACHE_TTL_MS);
+      await this.reportTreeArtwork(running.installPath, graph);
     }
     return graph;
   }
@@ -1027,7 +1386,8 @@ export class PobService {
    * @param event - Parsed level-up line.
    * @returns `true` when it is the player's own character.
    */
-  handleLevelUp(event: { characterName: string; className: string; level: number }): boolean {
+  handleLevelUp(event: { characterName: string; className: string; level: number }): boolean | undefined {
+    if (this.disposed || !this.isPluginEnabled()) return undefined;
     const isOwnCharacter = this.isOwnCharacter(event);
     this.callbacks.log?.('info', 'POB', 'gamelog:level-up', {
       className: event.className,
@@ -1035,6 +1395,11 @@ export class PobService {
       isOwnCharacter,
     });
     return isOwnCharacter;
+  }
+
+  /** Clears any auto-learned character name so the next matching level-up can re-learn it. */
+  clearLearnedTrackedCharacter(): void {
+    this.localDb.deleteKey(TRACKED_CHARACTER_KEY);
   }
 
   /** Character name learned from a level-up matching the active build (see {@link PobService.handleLevelUp}). */
@@ -1064,6 +1429,10 @@ export class PobService {
     if (this.checkTimer) {
       clearTimeout(this.checkTimer);
       this.checkTimer = null;
+    }
+    if (this.autoSyncTimer) {
+      clearTimeout(this.autoSyncTimer);
+      this.autoSyncTimer = null;
     }
     this.recalcState.clear();
     this.engine.dispose();
@@ -1099,6 +1468,11 @@ export class PobService {
     if (this.callbacks.shouldObserveClipboard && !this.callbacks.shouldObserveClipboard()) return;
 
     const text = this.safeReadClipboard();
+    if (!this.clipboardSeeded) {
+      this.lastClipboardHash = text ? this.sha256(text) : '';
+      this.clipboardSeeded = true;
+      return;
+    }
     if (!text || text.length < 24 || text.length > 16_384) return;
 
     const hash = this.sha256(text);

@@ -6,8 +6,10 @@ import {
   ClipboardPaste,
   Copy,
   Download,
+  FileJson,
   FileUp,
   Flame,
+  FolderSync,
   GitBranch,
   History,
   Layers,
@@ -73,6 +75,7 @@ export function PobPanel({ compactOverlay }: RendererPluginPanelProps) {
     pobActiveSummary,
     pobTreeGraph,
     pobTreeLoading,
+    pobTreeError,
     pobBusy,
     characterLevel,
     setPobTreeOverlayOpen,
@@ -84,8 +87,11 @@ export function PobPanel({ compactOverlay }: RendererPluginPanelProps) {
     pobDeleteBuild,
     pobImportBuild,
     pobImportBuildFile,
+    pobImportInGameBuildFile,
     pobExportBuild,
     pobExportBuildFile,
+    pobExportInGameBuildFile,
+    pobSyncToBuildPlanner,
     pobCalculateBuild,
     pobEquipItem,
     pobEquipClipboardItem,
@@ -125,10 +131,10 @@ export function PobPanel({ compactOverlay }: RendererPluginPanelProps) {
   }, [pobActiveBuild?.id, pobActiveBuild?.notes]);
 
   useEffect(() => {
-    if (subTab === 'tree' && !pobTreeGraph && !pobTreeLoading) {
+    if (subTab === 'tree' && !pobTreeGraph && !pobTreeLoading && !pobTreeError) {
       void pobLoadTreeGraph();
     }
-  }, [pobLoadTreeGraph, pobTreeGraph, pobTreeLoading, subTab]);
+  }, [pobLoadTreeGraph, pobTreeError, pobTreeGraph, pobTreeLoading, subTab]);
 
   useEffect(() => {
     if (subTab === 'snapshots' && pobActiveBuild) {
@@ -165,25 +171,31 @@ export function PobPanel({ compactOverlay }: RendererPluginPanelProps) {
     return roots;
   }, [activeSpec, pobTreeGraph]);
 
+  const treeGraphIndex = useMemo(
+    () => (pobTreeGraph ? buildTreeGraphIndex(pobTreeGraph, 420) : null),
+    [pobTreeGraph],
+  );
+
   const nextPlannedPreview = useMemo(() => {
-    if (!pobTreeGraph || !activeSpec) return [];
-    const index = buildTreeGraphIndex(pobTreeGraph, 420);
+    if (!treeGraphIndex || !activeSpec) return [];
     return computeNextPassiveNodes({
-      index,
+      index: treeGraphIndex,
       allocatedNodes: activeSpec.nodes,
       plannedNodes: activeSpec.plannedNodes,
       limit: 12,
     });
-  }, [activeSpec, pobTreeGraph]);
+  }, [activeSpec, treeGraphIndex]);
 
   const handleImportSubmit = async () => {
     if (!importInput.trim()) return;
     const trimmed = importInput.trim();
-    const mode = trimmed.startsWith('<')
-      ? 'xml'
-      : /pobb\.in/i.test(trimmed)
-        ? 'pobbin'
-        : 'code';
+    const mode = trimmed.startsWith('{')
+      ? 'ingame-json'
+      : trimmed.startsWith('<')
+        ? 'xml'
+        : /pobb\.in/i.test(trimmed)
+          ? 'pobbin'
+          : 'code';
     const ok = await pobImportBuild({
       mode,
       input: trimmed,
@@ -356,6 +368,30 @@ export function PobPanel({ compactOverlay }: RendererPluginPanelProps) {
           </button>
 
           {pobActiveBuild && (
+            <button
+              type="button"
+              disabled={pobBusy}
+              onClick={() =>
+                void pobSyncToBuildPlanner({
+                  buildId: pobActiveBuild.id,
+                  allSpecs: pobActiveBuild.treeSpecs.length > 1,
+                })
+              }
+              title={
+                pobActiveBuild.treeSpecs.length > 1
+                  ? `Export all ${pobActiveBuild.treeSpecs.length} stages as .build files directly into PoE 2's BuildPlanner folder`
+                  : "Export this build as a .build file directly into PoE 2's BuildPlanner folder"
+              }
+              className="inline-flex items-center gap-1 rounded-lg border border-sky-500/45 bg-sky-500/15 px-2 py-1 text-[11px] font-semibold text-sky-200 hover:bg-sky-500/25 disabled:opacity-50"
+            >
+              <FolderSync className="h-3 w-3" />
+              {pobActiveBuild.treeSpecs.length > 1
+                ? `Sync ${pobActiveBuild.treeSpecs.length} Stages to Game`
+                : 'Sync to Game'}
+            </button>
+          )}
+
+          {pobActiveBuild && (
             <div className="relative">
               <button
                 type="button"
@@ -366,7 +402,68 @@ export function PobPanel({ compactOverlay }: RendererPluginPanelProps) {
                 Export
               </button>
               {showExportMenu && (
-                <div className="absolute left-0 z-30 mt-1 w-44 rounded-xl border border-zinc-700 bg-obsidian-950 p-1 shadow-2xl">
+                <div className="absolute left-0 z-30 mt-1 w-60 rounded-xl border border-zinc-700 bg-obsidian-950 p-1 shadow-2xl">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowExportMenu(false);
+                      void pobSyncToBuildPlanner({
+                        buildId: pobActiveBuild.id,
+                        specIndex: pobActiveBuild.activeSpecIndex,
+                      });
+                    }}
+                    className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-[11px] font-semibold text-sky-200 hover:bg-obsidian-850"
+                  >
+                    <FolderSync className="h-3.5 w-3.5 shrink-0 text-sky-400" />
+                    <span className="truncate">
+                      Sync Stage ({activeSpec?.title ?? 'Default'}) to Game
+                    </span>
+                  </button>
+                  {pobActiveBuild.treeSpecs.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowExportMenu(false);
+                        void pobSyncToBuildPlanner({
+                          buildId: pobActiveBuild.id,
+                          allSpecs: true,
+                        });
+                      }}
+                      className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-[11px] font-semibold text-sky-200 hover:bg-obsidian-850"
+                    >
+                      <Layers className="h-3.5 w-3.5 shrink-0 text-sky-400" />
+                      Sync All {pobActiveBuild.treeSpecs.length} Stages to Game
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowExportMenu(false);
+                      void pobExportInGameBuildFile(pobActiveBuild.id, {
+                        specIndex: pobActiveBuild.activeSpecIndex,
+                      });
+                    }}
+                    className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-[11px] text-zinc-200 hover:bg-obsidian-850"
+                  >
+                    <FileJson className="h-3 w-3 shrink-0 text-sky-400" />
+                    Save .build File...
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowExportMenu(false);
+                      void pobExportBuild(
+                        pobActiveBuild.id,
+                        'ingame-json',
+                        pobActiveBuild.activeSpecIndex,
+                      );
+                    }}
+                    className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-[11px] text-zinc-200 hover:bg-obsidian-850"
+                  >
+                    <Copy className="h-3 w-3 shrink-0 text-sky-300" />
+                    Copy .build JSON
+                  </button>
+                  <div className="my-1 border-t border-zinc-800" />
                   <button
                     type="button"
                     onClick={() => {
@@ -375,7 +472,7 @@ export function PobPanel({ compactOverlay }: RendererPluginPanelProps) {
                     }}
                     className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-[11px] text-zinc-200 hover:bg-obsidian-850"
                   >
-                    <Copy className="h-3 w-3 text-amber-400" />
+                    <Copy className="h-3 w-3 shrink-0 text-amber-400" />
                     Copy PoB 2 Code
                   </button>
                   <button
@@ -386,7 +483,7 @@ export function PobPanel({ compactOverlay }: RendererPluginPanelProps) {
                     }}
                     className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-[11px] text-zinc-200 hover:bg-obsidian-850"
                   >
-                    <Copy className="h-3 w-3 text-sky-400" />
+                    <Copy className="h-3 w-3 shrink-0 text-sky-400" />
                     Copy Raw XML
                   </button>
                   <button
@@ -397,7 +494,7 @@ export function PobPanel({ compactOverlay }: RendererPluginPanelProps) {
                     }}
                     className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-[11px] text-zinc-200 hover:bg-obsidian-850"
                   >
-                    <FileUp className="h-3 w-3 text-zinc-400" />
+                    <FileUp className="h-3 w-3 shrink-0 text-zinc-400" />
                     Save .xml File...
                   </button>
                   <button
@@ -408,7 +505,7 @@ export function PobPanel({ compactOverlay }: RendererPluginPanelProps) {
                     }}
                     className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-[11px] text-emerald-200 hover:bg-obsidian-850"
                   >
-                    <Share2 className="h-3 w-3 text-emerald-400" />
+                    <Share2 className="h-3 w-3 shrink-0 text-emerald-400" />
                     Upload to pobb.in
                   </button>
                 </div>
@@ -480,18 +577,30 @@ export function PobPanel({ compactOverlay }: RendererPluginPanelProps) {
       {/* INLINE IMPORT DRAWER */}
       {showImportBox && (
         <div className="space-y-2 rounded-xl border border-amber-500/35 bg-obsidian-900/95 p-3">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-[11px] font-bold uppercase tracking-wider text-amber-300">
-              Import PoB 2 Build (Share Code, Raw XML, or pobb.in Link)
+              Import PoB 2 Build (Share Code, Raw XML, pobb.in Link, or .build JSON)
             </span>
-            <button
-              type="button"
-              onClick={() => void pobImportBuildFile().then((ok) => ok && setShowImportBox(false))}
-              className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-obsidian-950 px-2 py-1 text-[10px] text-zinc-200 hover:border-amber-500/50"
-            >
-              <FileUp className="h-3 w-3" />
-              Open .xml File
-            </button>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() =>
+                  void pobImportInGameBuildFile().then((ok) => ok && setShowImportBox(false))
+                }
+                className="inline-flex items-center gap-1 rounded-lg border border-sky-500/40 bg-sky-500/12 px-2 py-1 text-[10px] font-semibold text-sky-200 hover:bg-sky-500/22"
+              >
+                <FileJson className="h-3 w-3" />
+                Open .build File
+              </button>
+              <button
+                type="button"
+                onClick={() => void pobImportBuildFile().then((ok) => ok && setShowImportBox(false))}
+                className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-obsidian-950 px-2 py-1 text-[10px] text-zinc-200 hover:border-amber-500/50"
+              >
+                <FileUp className="h-3 w-3" />
+                Open .xml File
+              </button>
+            </div>
           </div>
           <div className="flex gap-2">
             <input
@@ -503,7 +612,7 @@ export function PobPanel({ compactOverlay }: RendererPluginPanelProps) {
             <input
               value={importInput}
               onChange={(e) => setImportInput(e.target.value)}
-              placeholder="Paste https://pobb.in/..., PoB share code, or <PathOfBuilding2> XML..."
+              placeholder="Paste https://pobb.in/..., PoB share code, <PathOfBuilding2> XML, or .build JSON..."
               className="min-w-0 flex-1 rounded-lg border border-zinc-800 bg-obsidian-950 px-2.5 py-1.5 font-mono text-[11px] text-zinc-100 focus:border-amber-500/50 focus:outline-none"
             />
             <button
@@ -717,20 +826,62 @@ export function PobPanel({ compactOverlay }: RendererPluginPanelProps) {
               })}
             </div>
 
-            {characterLevel && characterLevel.level !== pobActiveBuild.level && (
-              <button
-                type="button"
-                onClick={() =>
-                  void pobUpdatePassives({
-                    buildId: pobActiveBuild.id,
-                    level: characterLevel.level,
-                  })
-                }
-                className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 text-[10px] font-semibold text-amber-200 hover:bg-amber-500/20"
-              >
-                Sync Level → {characterLevel.level} ({characterLevel.className})
-              </button>
-            )}
+            <div className="flex flex-wrap items-center gap-1.5">
+              {pobActiveBuild.treeSpecs.length > 1 && (
+                <div className="flex items-center gap-1 rounded-lg border border-zinc-800 bg-obsidian-950 px-1.5 py-0.5">
+                  <span className="text-[10px] text-zinc-400">Stage:</span>
+                  <select
+                    aria-label="Select build stage"
+                    value={pobActiveBuild.activeSpecIndex}
+                    onChange={(e) => {
+                      const nextIdx = Number(e.target.value);
+                      if (Number.isInteger(nextIdx) && nextIdx >= 0) {
+                        void pobSaveBuild(
+                          { ...pobActiveBuild, activeSpecIndex: nextIdx },
+                          { recalculate: true },
+                        );
+                      }
+                    }}
+                    className="max-w-[140px] truncate bg-transparent text-[10px] font-semibold text-sky-200 focus:outline-none"
+                  >
+                    {pobActiveBuild.treeSpecs.map((spec, idx) => (
+                      <option key={`${spec.title}-${idx}`} value={idx} className="bg-obsidian-950 text-zinc-100">
+                        {spec.title || `Stage ${idx + 1}`}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    disabled={pobBusy}
+                    title={`Sync stage "${activeSpec?.title ?? 'Default'}" as a .build file to PoE 2`}
+                    onClick={() =>
+                      void pobSyncToBuildPlanner({
+                        buildId: pobActiveBuild.id,
+                        specIndex: pobActiveBuild.activeSpecIndex,
+                      })
+                    }
+                    className="rounded border border-sky-500/40 bg-sky-500/12 px-1.5 py-0.5 text-[10px] font-semibold text-sky-200 hover:bg-sky-500/25 disabled:opacity-50"
+                  >
+                    Sync Stage
+                  </button>
+                </div>
+              )}
+
+              {characterLevel && characterLevel.level !== pobActiveBuild.level && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    void pobUpdatePassives({
+                      buildId: pobActiveBuild.id,
+                      level: characterLevel.level,
+                    })
+                  }
+                  className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 text-[10px] font-semibold text-amber-200 hover:bg-amber-500/20"
+                >
+                  Sync Level → {characterLevel.level} ({characterLevel.className})
+                </button>
+              )}
+            </div>
           </div>
 
           {/* SUB-TAB BODY */}
@@ -1255,6 +1406,20 @@ export function PobPanel({ compactOverlay }: RendererPluginPanelProps) {
                             </div>
                           </div>
                           <div className="flex shrink-0 items-center gap-1">
+                            <button
+                              type="button"
+                              disabled={pobBusy}
+                              title={`Export snapshot "${snap.label}" as a .build file directly into PoE 2's BuildPlanner folder`}
+                              onClick={() =>
+                                void pobSyncToBuildPlanner({
+                                  buildId: pobActiveBuild.id,
+                                  snapshotId: snap.id,
+                                })
+                              }
+                              className="rounded border border-sky-500/40 bg-sky-500/12 px-2 py-0.5 text-[10px] font-semibold text-sky-200 hover:bg-sky-500/25 disabled:opacity-50"
+                            >
+                              Sync .build
+                            </button>
                             <button
                               type="button"
                               onClick={() => void handleRestoreSnapshot(snap.id)}

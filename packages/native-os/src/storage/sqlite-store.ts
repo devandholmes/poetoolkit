@@ -142,6 +142,7 @@ export class LocalSqliteStore {
   }
 
   private initializeSchema(): void {
+    this.db.exec('PRAGMA foreign_keys = ON;');
     if (this.dbPath !== ':memory:') {
       this.db.exec('PRAGMA journal_mode = WAL;');
       this.db.exec('PRAGMA synchronous = NORMAL;');
@@ -221,6 +222,9 @@ export class LocalSqliteStore {
       CREATE INDEX IF NOT EXISTS idx_pob_builds_updated
         ON pob_builds (updated_at_ms DESC);
 
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_pob_builds_single_active
+        ON pob_builds (is_active) WHERE is_active = 1;
+
       CREATE TABLE IF NOT EXISTS pob_build_snapshots (
         id TEXT PRIMARY KEY,
         build_id TEXT NOT NULL,
@@ -248,6 +252,9 @@ export class LocalSqliteStore {
         commit_sha TEXT,
         manifest_verified_files INTEGER
       );
+
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_pob_runtimes_single_active
+        ON pob_runtime_versions (is_active) WHERE is_active = 1;
     `);
 
     // v2 → v3: tables created by schema v2 lack the upstream provenance columns.

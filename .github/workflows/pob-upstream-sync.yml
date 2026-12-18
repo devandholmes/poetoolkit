@@ -18,6 +18,7 @@ on:
 
 permissions:
   contents: write
+  issues: write
   pull-requests: write
 
 concurrency:
@@ -49,6 +50,7 @@ jobs:
       - name: Pin the upstream release and build the snapshot
         env:
           TAG: ${{ inputs.tag }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           if [ -n "$TAG" ]; then
             node scripts/sync-pob-fallback.mjs --tag "$TAG"
@@ -91,17 +93,28 @@ jobs:
           git commit -m "chore(pob): pin bundled PathOfBuilding-PoE2 runtime v${VERSION}"
           git push --force origin "$BRANCH"
 
-          LABEL_ARGS=()
+          PR_TITLE="chore(pob): pin bundled PathOfBuilding-PoE2 runtime v${VERSION} (${STATUS})"
           if [ "$REPORT_OUTCOME" != "success" ] || [ "$STATUS" != "ok" ]; then
             gh label create "pob-upkeep:needs-agent" --color D93F0B \
               --description "PoB runtime/artwork drift: follow docs/guide/pob-upkeep.md" --force
-            LABEL_ARGS=(--label "pob-upkeep:needs-agent")
+            NEEDS_AGENT=true
+          else
+            NEEDS_AGENT=false
           fi
 
           if gh pr view "$BRANCH" > /dev/null 2>&1; then
-            gh pr edit "$BRANCH" --body-file pob-runtime-report.md "${LABEL_ARGS[@]/--label/--add-label}"
+            if [ "$NEEDS_AGENT" = "true" ]; then
+              gh pr edit "$BRANCH" --title "$PR_TITLE" --body-file pob-runtime-report.md --add-label "pob-upkeep:needs-agent"
+            else
+              gh pr edit "$BRANCH" --title "$PR_TITLE" --body-file pob-runtime-report.md --remove-label "pob-upkeep:needs-agent" || \
+                gh pr edit "$BRANCH" --title "$PR_TITLE" --body-file pob-runtime-report.md
+            fi
           else
-            gh pr create --base "${{ github.event.repository.default_branch }}" --head "$BRANCH" \
-              --title "chore(pob): pin bundled PathOfBuilding-PoE2 runtime v${VERSION} (${STATUS})" \
-              --body-file pob-runtime-report.md "${LABEL_ARGS[@]}"
+            if [ "$NEEDS_AGENT" = "true" ]; then
+              gh pr create --base "${{ github.event.repository.default_branch }}" --head "$BRANCH" \
+                --title "$PR_TITLE" --body-file pob-runtime-report.md --label "pob-upkeep:needs-agent"
+            else
+              gh pr create --base "${{ github.event.repository.default_branch }}" --head "$BRANCH" \
+                --title "$PR_TITLE" --body-file pob-runtime-report.md
+            fi
           fi

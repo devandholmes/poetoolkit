@@ -1,8 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ArrowDownToLine,
   CheckCircle2,
   Cpu,
+  FolderOpen,
+  FolderSync,
   GitBranch,
   History,
   Loader2,
@@ -46,7 +48,29 @@ function PobSettingsTab({
 
   const [repoDraft, setRepoDraft] = useState(config.upstreamRepo);
   const [characterDraft, setCharacterDraft] = useState(config.trackedCharacterName);
+  const [plannerDirDraft, setPlannerDirDraft] = useState(config.buildPlannerDirOverride);
+  const [defaultPlannerDir, setDefaultPlannerDir] = useState('');
+  const [rollingBackVersion, setRollingBackVersion] = useState<string | null>(null);
   const art = pobRuntimeStatus.artReport;
+
+  useEffect(() => {
+    setRepoDraft(config.upstreamRepo);
+  }, [config.upstreamRepo]);
+
+  useEffect(() => {
+    setCharacterDraft(config.trackedCharacterName);
+  }, [config.trackedCharacterName]);
+
+  useEffect(() => {
+    setPlannerDirDraft(config.buildPlannerDirOverride);
+  }, [config.buildPlannerDirOverride]);
+
+  useEffect(() => {
+    void window.poetoolkit
+      .pobGetBuildPlannerDir()
+      .then((info) => setDefaultPlannerDir(info.defaultDir))
+      .catch(() => undefined);
+  }, []);
 
   // The full report (issue codes, samples, fix hints) is meant to be pasted to a maintainer or an
   // AI agent together with docs/guide/pob-upkeep.md.
@@ -166,10 +190,13 @@ function PobSettingsTab({
             )}
             Check Updates
           </button>
-          {/* Only offer Install for a newer release (or while one installs): re-installing the
-              active version would replace the directory the live worker runs from. */}
+          {/* Offer Install for any newer release (including a previously rejected one so manual
+              retry matches the banner message) or while an install is in progress. */}
           {pobRuntimeStatus.latestVersion &&
-            (pobRuntimeStatus.updateStatus === 'update-available' || isBusy) &&
+            pobRuntimeStatus.latestVersion !== pobRuntimeStatus.activeVersion &&
+            (pobRuntimeStatus.updateStatus === 'update-available' ||
+              pobRuntimeStatus.rejectedRelease?.version === pobRuntimeStatus.latestVersion ||
+              isBusy) &&
             pobRuntimeStatus.updateStatus !== 'checking' && (
             <button
               type="button"
@@ -185,7 +212,9 @@ function PobSettingsTab({
               )}
               {pobRuntimeStatus.updateStatus === 'verifying-smoke'
                 ? 'Running Smoke Check...'
-                : `Install v${pobRuntimeStatus.latestVersion}`}
+                : pobRuntimeStatus.rejectedRelease?.version === pobRuntimeStatus.latestVersion
+                  ? `Retry Install v${pobRuntimeStatus.latestVersion}`
+                  : `Install v${pobRuntimeStatus.latestVersion}`}
             </button>
           )}
         </div>
@@ -296,11 +325,15 @@ function PobSettingsTab({
                 ) : (
                   <button
                     type="button"
-                    disabled={isBusy}
-                    onClick={() => void pobRollbackRuntime(ver.version)}
-                    className="rounded border border-amber-500/40 bg-amber-500/12 px-2 py-0.5 text-[10px] font-semibold text-amber-200 hover:bg-amber-500/25 disabled:opacity-50"
+                    disabled={isBusy || rollingBackVersion !== null}
+                    onClick={() => {
+                      setRollingBackVersion(ver.version);
+                      void pobRollbackRuntime(ver.version).finally(() => setRollingBackVersion(null));
+                    }}
+                    className="inline-flex items-center gap-1 rounded border border-amber-500/40 bg-amber-500/12 px-2 py-0.5 text-[10px] font-semibold text-amber-200 hover:bg-amber-500/25 disabled:opacity-50"
                   >
-                    Activate / Rollback
+                    {rollingBackVersion === ver.version && <Loader2 className="h-3 w-3 animate-spin" />}
+                    {rollingBackVersion === ver.version ? 'Switching...' : 'Activate / Rollback'}
                   </button>
                 )}
               </div>
@@ -426,10 +459,25 @@ function PobSettingsTab({
             />
           </label>
 
-          <label className="block rounded-xl border border-zinc-800/80 bg-obsidian-950/60 px-3 py-2">
-            <span className="text-[11px] text-zinc-300">
-              Your character name (party members&apos; level-ups are ignored)
-            </span>
+          <div className="rounded-xl border border-zinc-800/80 bg-obsidian-950/60 px-3 py-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] text-zinc-300">
+                Your character name (party members&apos; level-ups are ignored)
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setCharacterDraft('');
+                  void onUpdateConfig({ trackedCharacterName: '' });
+                  void window.poetoolkit.pobResetTrackedCharacter().then(() => {
+                    showToast('Reset learned character name for level-up tracking', 'info');
+                  });
+                }}
+                className="text-[10px] font-semibold text-amber-300 hover:underline"
+              >
+                Reset learned
+              </button>
+            </div>
             <input
               value={characterDraft}
               onChange={(e) => setCharacterDraft(e.target.value)}
@@ -437,13 +485,16 @@ function PobSettingsTab({
                 const trimmed = characterDraft.trim();
                 if (trimmed !== config.trackedCharacterName) {
                   void onUpdateConfig({ trackedCharacterName: trimmed });
+                  if (!trimmed) {
+                    void window.poetoolkit.pobResetTrackedCharacter();
+                  }
                 }
               }}
               maxLength={64}
               placeholder="Learned from your first level-up that matches the active build"
               className="mt-1 w-full rounded-lg border border-zinc-800 bg-obsidian-950 px-2.5 py-1 text-[11px] text-zinc-200 focus:border-amber-500/50 focus:outline-none"
             />
-          </label>
+          </div>
 
           <div className="rounded-xl border border-zinc-800/80 bg-obsidian-950/60 px-3 py-2">
             <div className="flex justify-between text-[11px] text-zinc-300">
@@ -464,6 +515,96 @@ function PobSettingsTab({
               className="mt-1.5 w-full accent-amber-500"
             />
           </div>
+        </div>
+      </div>
+      {/* Native PoE 2 In-Game Build Planner (.build) Sync */}
+      <div className="space-y-2.5 rounded-2xl border border-sky-500/25 bg-obsidian-900/92 p-3.5 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5">
+            <FolderSync className="h-4 w-4 text-sky-400" />
+            <h4 className="text-[11px] font-bold uppercase tracking-wider text-sky-300">
+              PoE 2 In-Game Build Planner (.build) Sync
+            </h4>
+          </div>
+          <button
+            type="button"
+            onClick={() =>
+              void window.poetoolkit.pobOpenBuildPlannerDir().then((res) => {
+                if (!res.ok) {
+                  showToast(res.error ?? 'Could not open BuildPlanner folder.', 'warn');
+                }
+              })
+            }
+            className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-obsidian-950 px-2 py-1 text-[10px] font-semibold text-zinc-200 hover:border-sky-500/50 hover:text-sky-200"
+          >
+            <FolderOpen className="h-3 w-3" />
+            Open Folder
+          </button>
+        </div>
+
+        <label className="flex cursor-pointer items-center justify-between rounded-xl border border-zinc-800/80 bg-obsidian-950/60 px-3 py-2">
+          <span>
+            Auto-sync saved builds &amp; passive tree edits to PoE 2&apos;s{' '}
+            <code className="font-mono text-sky-300">BuildPlanner</code> folder (all stages)
+          </span>
+          <input
+            type="checkbox"
+            checked={config.autoSyncBuildPlanner}
+            onChange={(e) => void onUpdateConfig({ autoSyncBuildPlanner: e.target.checked })}
+            className="h-4 w-4 accent-sky-500"
+          />
+        </label>
+
+        <div className="space-y-1.5 rounded-xl border border-zinc-800/80 bg-obsidian-950/60 px-3 py-2">
+          <div className="flex items-center justify-between gap-2 text-[11px] text-zinc-300">
+            <span>Custom BuildPlanner folder override (optional)</span>
+            {config.buildPlannerDirOverride && (
+              <button
+                type="button"
+                onClick={() => {
+                  setPlannerDirDraft('');
+                  void onUpdateConfig({ buildPlannerDirOverride: '' });
+                }}
+                className="text-[10px] font-semibold text-amber-300 hover:underline"
+              >
+                Use Default
+              </button>
+            )}
+          </div>
+          <div className="flex items-center gap-1.5">
+            <input
+              value={plannerDirDraft}
+              onChange={(e) => setPlannerDirDraft(e.target.value)}
+              onBlur={() => {
+                const trimmed = plannerDirDraft.trim();
+                if (trimmed !== config.buildPlannerDirOverride) {
+                  void onUpdateConfig({ buildPlannerDirOverride: trimmed });
+                }
+              }}
+              maxLength={260}
+              placeholder={defaultPlannerDir || 'Platform default Path of Exile 2 BuildPlanner folder'}
+              className="min-w-0 flex-1 rounded-lg border border-zinc-800 bg-obsidian-950 px-2.5 py-1 font-mono text-[10px] text-zinc-200 focus:border-sky-500/50 focus:outline-none"
+            />
+            <button
+              type="button"
+              onClick={() =>
+                void window.poetoolkit.pobPickBuildPlannerDir().then((picked) => {
+                  if (picked) {
+                    setPlannerDirDraft(picked);
+                    void onUpdateConfig({ buildPlannerDirOverride: picked });
+                  }
+                })
+              }
+              className="rounded-lg border border-sky-500/40 bg-sky-500/12 px-2.5 py-1 text-[10px] font-semibold text-sky-200 hover:bg-sky-500/22"
+            >
+              Browse...
+            </button>
+          </div>
+          {defaultPlannerDir && (
+            <div className="truncate font-mono text-[10px] text-zinc-500" title={defaultPlannerDir}>
+              Default: {defaultPlannerDir}
+            </div>
+          )}
         </div>
       </div>
     </div>

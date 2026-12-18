@@ -34,6 +34,8 @@ export function NextPassiveNodesHud() {
     pobActiveBuild,
     pobTreeGraph,
     pobTreeLoading,
+    pobTreeError,
+    pobItemDelta,
     pobLevelUpPulse,
     characterLevel,
     pobLoadTreeGraph,
@@ -71,22 +73,34 @@ export function NextPassiveNodesHud() {
 
   // Lazily load passive tree graph once when HUD wants to display planned nodes
   useEffect(() => {
-    if (cfg.showNextPassivesHud && hasPlanData && !pobTreeGraph && !pobTreeLoading) {
+    if (cfg.showNextPassivesHud && hasPlanData && !pobTreeGraph && !pobTreeLoading && !pobTreeError) {
       void pobLoadTreeGraph(activeSpec?.treeVersion);
     }
-  }, [activeSpec?.treeVersion, cfg.showNextPassivesHud, hasPlanData, pobLoadTreeGraph, pobTreeGraph, pobTreeLoading]);
+  }, [
+    activeSpec?.treeVersion,
+    cfg.showNextPassivesHud,
+    hasPlanData,
+    pobLoadTreeGraph,
+    pobTreeError,
+    pobTreeGraph,
+    pobTreeLoading,
+  ]);
+
+  const graphIndex = useMemo(
+    () => (pobTreeGraph ? buildTreeGraphIndex(pobTreeGraph, 420) : null),
+    [pobTreeGraph],
+  );
 
   const nextEntries = useMemo(() => {
-    if (!pobTreeGraph || !hasPlanData) return [];
-    const index = buildTreeGraphIndex(pobTreeGraph, 420);
+    if (!graphIndex || !hasPlanData) return [];
     return computeNextPassiveNodes({
-      index,
+      index: graphIndex,
       allocatedNodes,
       plannedNodes,
       targetSpecNodes: nextSpecNodes,
       limit: cfg.nextPassivesCount,
     });
-  }, [allocatedNodes, cfg.nextPassivesCount, hasPlanData, nextSpecNodes, plannedNodes, pobTreeGraph]);
+  }, [allocatedNodes, cfg.nextPassivesCount, graphIndex, hasPlanData, nextSpecNodes, plannedNodes]);
 
   const visible =
     cfg.showNextPassivesHud &&
@@ -156,14 +170,19 @@ export function NextPassiveNodesHud() {
     const onBlur = () => {
       if (capturingMouseRef.current) setCapturing(false);
     };
+    const onMouseLeave = () => {
+      if (capturingMouseRef.current) setCapturing(false);
+    };
 
     window.addEventListener('mousemove', onMouseMove, true);
     window.addEventListener('pointerdown', onPointerDown, true);
     window.addEventListener('blur', onBlur);
+    document.addEventListener('mouseleave', onMouseLeave);
     return () => {
       window.removeEventListener('mousemove', onMouseMove, true);
       window.removeEventListener('pointerdown', onPointerDown, true);
       window.removeEventListener('blur', onBlur);
+      document.removeEventListener('mouseleave', onMouseLeave);
       if (
         capturingMouseRef.current &&
         useToolkitStore.getState().overlayStatus.mode === 'hud-passthrough'
@@ -212,7 +231,11 @@ export function NextPassiveNodesHud() {
     await setOverlayMode('interactive');
   };
 
-  const cornerClass = CORNER_POSITION_CLASSES[cfg.nextPassivesCorner] ?? CORNER_POSITION_CLASSES['bottom-left'];
+  // Avoid colliding with the top-right ItemUpgradeDeltaCard when both are visible simultaneously.
+  const cornerClass =
+    cfg.nextPassivesCorner === 'top-right' && pobItemDelta
+      ? 'top-[21rem] right-4'
+      : (CORNER_POSITION_CLASSES[cfg.nextPassivesCorner] ?? CORNER_POSITION_CLASSES['bottom-left']);
 
   return (
     <div

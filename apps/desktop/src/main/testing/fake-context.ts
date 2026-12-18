@@ -72,6 +72,7 @@ export async function createTestContext(options: TestContextOptions = {}) {
     paths: {
       getGameConfigPath: vi.fn(() => null),
       findDefaultClientLogPath: vi.fn(() => null),
+      getBuildPlannerDirectory: vi.fn(() => path.join(tmpDir, 'BuildPlanner')),
     },
     overlay: {
       driverName: 'test',
@@ -178,8 +179,22 @@ export async function createTestContext(options: TestContextOptions = {}) {
       evaluateItemDelta: vi.fn(async () => null),
       evaluateNodeDelta: vi.fn(async () => ({})),
       getTreeGraph: vi.fn(async () => ({})),
+      getPlannerCatalog: vi.fn(async () => ({ runtimeVersion: '0.26.0', gems: [], uniques: [] })),
+      getBuildPlannerDirInfo: vi.fn(() => ({
+        resolvedDir: path.join(tmpDir, 'BuildPlanner'),
+        defaultDir: path.join(tmpDir, 'BuildPlanner'),
+        isCustom: false,
+      })),
+      exportInGameBuild: vi.fn(async () => ({})),
+      syncBuildToInGamePlanner: vi.fn(async () => ({
+        ok: true,
+        targetDir: path.join(tmpDir, 'BuildPlanner'),
+        files: [],
+        warnings: [],
+      })),
       getArtReport: vi.fn(() => null),
       handleLevelUp: vi.fn(() => true),
+      clearLearnedTrackedCharacter: vi.fn(),
       dispose: vi.fn(),
     },
   };

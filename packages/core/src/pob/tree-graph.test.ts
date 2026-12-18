@@ -88,6 +88,12 @@ describe('PoB passive tree graph utilities', () => {
     // Root node cannot be refunded; unallocated node returns empty
     expect(findRefundDependentNodes(index, [1, 2], 1, [1])).toEqual([]);
     expect(findRefundDependentNodes(index, [1, 2], 4, [1])).toEqual([]);
+    // Refunding a main-tree leaf must NOT wipe allocated ascendancy nodes or disconnected anointed nodes
+    expect(findRefundDependentNodes(index, [1, 2, 3, 50, 51, 52, 6], 3, [1])).toEqual([3]);
+    // Refunding an ascendancy node orphans only nodes inside that ascendancy pool
+    expect(
+      findRefundDependentNodes(index, [1, 2, 50, 51, 52], 51, [1]).sort((a, b) => a - b),
+    ).toEqual([51, 52]);
   });
 
   it('builds the ordered Next Passive Nodes queue expanding multi-hop planned targets', () => {

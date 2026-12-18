@@ -16,6 +16,7 @@ import {
   type PobGem,
   type PobItemSet,
   type PobSkillGroup,
+  type PobSkillSet,
   type PobStatDelta,
   type PobTreeSpec,
   type PobZlibCodec,
@@ -276,16 +277,38 @@ function parseXmlAttributes(rawAttrs: string): Record<string, string> {
   return attrs;
 }
 
+function stripDelimitedRegions(input: string, open: string, close: string, caseInsensitive = false): string {
+  const haystack = caseInsensitive ? input.toLowerCase() : input;
+  const openNeedle = caseInsensitive ? open.toLowerCase() : open;
+  let cursor = 0;
+  let out = '';
+  while (cursor < input.length) {
+    const start = haystack.indexOf(openNeedle, cursor);
+    if (start === -1) {
+      out += input.slice(cursor);
+      break;
+    }
+    out += input.slice(cursor, start);
+    const end = haystack.indexOf(close, start + openNeedle.length);
+    if (end === -1) {
+      // Unterminated comment/prolog: preserve the rest verbatim rather than backtracking.
+      out += input.slice(start);
+      break;
+    }
+    cursor = end + close.length;
+  }
+  return out;
+}
+
 function parseXmlTree(xmlInput: string): XmlElementNode | null {
-  const cleaned = xmlInput
-    .replace(/^\uFEFF/, '')
-    .replace(/<\?xml[\s\S]*?\?>/gi, '')
-    .replace(/<!--[\s\S]*?-->/g, '')
-    .trim();
+  const withoutBom = xmlInput.startsWith('\uFEFF') ? xmlInput.slice(1) : xmlInput;
+  const withoutProlog = stripDelimitedRegions(withoutBom, '<?xml', '?>', true);
+  const cleaned = stripDelimitedRegions(withoutProlog, '<!--', '-->', false).trim();
 
   const stack: Array<{ node: XmlElementNode; startOffset: number }> = [];
   let root: XmlElementNode | null = null;
-  const tagRe = /<(\/)?([A-Za-z_][\w:.-]*)((?:\s+[^<>]*?)?)(\/)?>/g;
+  // Single whitespace lead-in before `[^<>]*?` eliminates catastrophic/polynomial backtracking.
+  const tagRe = /<(\/)?([A-Za-z_][\w:.-]*)((?:\s[^<>]*?)?)(\/)?>/g;
   let lastIndex = 0;
   let match: RegExpExecArray | null;
 
@@ -450,13 +473,48 @@ export function parsePobXml(
   let notes = '';
   let activeSpecIndex = 0;
   let activeItemSetId = 1;
+  let activeSkillSetId = 1;
   const treeSpecs: PobTreeSpec[] = [];
   const items: PobBuildItem[] = [];
   const itemSets: PobItemSet[] = [];
-  const skillGroups: PobSkillGroup[] = [];
+  const skillSets: PobSkillSet[] = [];
+  let skillGroups: PobSkillGroup[] = [];
   let enemyIsBoss: 'None' | 'Boss' | 'Pinnacle' = 'None';
   let enemyLevel: number | undefined;
   const configEntries: Record<string, boolean | number | string> = {};
+
+  const parseSkillContainer = (elements: XmlElementNode[]): PobSkillGroup[] => {
+    const out: PobSkillGroup[] = [];
+    for (const skillEl of elements) {
+      if (skillEl.tag !== 'Skill') continue;
+      const gems: PobGem[] = [];
+      for (const gemEl of skillEl.children) {
+        if (gemEl.tag !== 'Gem' && gemEl.tag !== 'Ability') continue;
+        const nameSpec = (gemEl.attrs.nameSpec || gemEl.attrs.skillId || '').trim();
+        if (!nameSpec) continue;
+        gems.push({
+          nameSpec,
+          skillId: gemEl.attrs.skillId || undefined,
+          gemId: gemEl.attrs.gemId || undefined,
+          variantId: gemEl.attrs.variantId || undefined,
+          level: Math.min(40, Math.max(1, Number(gemEl.attrs.level) || 20)),
+          quality: Math.min(30, Math.max(0, Number(gemEl.attrs.quality) || 0)),
+          enabled: parseBoolAttr(gemEl.attrs.enabled, true),
+          count: Math.min(100, Math.max(1, Number(gemEl.attrs.count) || 1)),
+        });
+      }
+      out.push({
+        label: skillEl.attrs.label || '',
+        slot: skillEl.attrs.slot || '',
+        source: skillEl.attrs.source || undefined,
+        enabled: parseBoolAttr(skillEl.attrs.enabled, true),
+        includeInFullDps: parseBoolAttr(skillEl.attrs.includeInFullDPS ?? skillEl.attrs.includeInFullDps, true),
+        mainActiveSkill: Math.max(1, Number(skillEl.attrs.mainActiveSkill) || 1),
+        gems,
+      });
+    }
+    return out;
+  };
 
   for (const child of root.children) {
     if (!knownTopTags.has(child.tag)) {
@@ -504,6 +562,12 @@ export function parsePobXml(
                 }
               }
             }
+          } else if (sub.tag === 'WeaponSet1') {
+            const setNodes = parseIntList(sub.attrs.nodes);
+            if (setNodes.length > 0) weaponSet1Nodes = setNodes;
+          } else if (sub.tag === 'WeaponSet2') {
+            const setNodes = parseIntList(sub.attrs.nodes);
+            if (setNodes.length > 0) weaponSet2Nodes = setNodes;
           } else if (sub.tag === 'WeaponSet') {
             const setNum = Number(sub.attrs.id);
             const setNodes = parseIntList(sub.attrs.nodes);
@@ -512,11 +576,21 @@ export function parsePobXml(
           }
         }
 
+        const parsedSecondaryAsc =
+          specNode.attrs.secondaryAscendClassId !== undefined
+            ? Number(specNode.attrs.secondaryAscendClassId)
+            : undefined;
+
         treeSpecs.push({
           title: specNode.attrs.title || `Spec ${treeSpecs.length + 1}`,
           treeVersion: specNode.attrs.treeVersion || '1_0',
           classId: Math.max(0, Number(specNode.attrs.classId) || 0),
           ascendClassId: Math.max(0, Number(specNode.attrs.ascendClassId) || 0),
+          secondaryAscendClassId:
+            parsedSecondaryAsc !== undefined && Number.isInteger(parsedSecondaryAsc) && parsedSecondaryAsc >= 0
+              ? parsedSecondaryAsc
+              : undefined,
+          masteryEffects: specNode.attrs.masteryEffects || undefined,
           nodes: parseIntList(specNode.attrs.nodes),
           plannedNodes,
           weaponSet1Nodes,
@@ -532,6 +606,7 @@ export function parsePobXml(
         activeItemSetId = parsedActiveSet;
       }
       const fallbackSlots: Record<string, number> = {};
+      const fallbackActiveSlots: Record<string, boolean> = {};
       for (const itemChild of child.children) {
         if (itemChild.tag === 'Item') {
           const id = Number(itemChild.attrs.id);
@@ -550,11 +625,17 @@ export function parsePobXml(
         } else if (itemChild.tag === 'ItemSet') {
           const setId = Number(itemChild.attrs.id) || itemSets.length + 1;
           const slots: Record<string, number> = {};
+          const activeSlots: Record<string, boolean> = {};
           for (const slotEl of itemChild.children) {
-            if (slotEl.tag === 'Slot' && slotEl.attrs.name && slotEl.attrs.itemId) {
-              const itemId = Number(slotEl.attrs.itemId);
-              if (Number.isInteger(itemId) && itemId >= 1) {
-                slots[slotEl.attrs.name] = itemId;
+            if (slotEl.tag === 'Slot' && slotEl.attrs.name) {
+              if (slotEl.attrs.itemId) {
+                const itemId = Number(slotEl.attrs.itemId);
+                if (Number.isInteger(itemId) && itemId >= 1) {
+                  slots[slotEl.attrs.name] = itemId;
+                }
+              }
+              if (slotEl.attrs.active !== undefined && parseBoolAttr(slotEl.attrs.active, false)) {
+                activeSlots[slotEl.attrs.name] = true;
               }
             }
           }
@@ -562,51 +643,50 @@ export function parsePobXml(
             id: setId,
             title: itemChild.attrs.title || `Set ${setId}`,
             slots,
+            activeSlots: Object.keys(activeSlots).length > 0 ? activeSlots : undefined,
           });
-        } else if (itemChild.tag === 'Slot' && itemChild.attrs.name && itemChild.attrs.itemId) {
-          const itemId = Number(itemChild.attrs.itemId);
-          if (Number.isInteger(itemId) && itemId >= 1) {
-            fallbackSlots[itemChild.attrs.name] = itemId;
+        } else if (itemChild.tag === 'Slot' && itemChild.attrs.name) {
+          if (itemChild.attrs.itemId) {
+            const itemId = Number(itemChild.attrs.itemId);
+            if (Number.isInteger(itemId) && itemId >= 1) {
+              fallbackSlots[itemChild.attrs.name] = itemId;
+            }
+          }
+          if (itemChild.attrs.active !== undefined && parseBoolAttr(itemChild.attrs.active, false)) {
+            fallbackActiveSlots[itemChild.attrs.name] = true;
           }
         }
       }
       if (itemSets.length === 0) {
-        itemSets.push({ id: 1, title: 'Default', slots: fallbackSlots });
+        itemSets.push({
+          id: 1,
+          title: 'Default',
+          slots: fallbackSlots,
+          activeSlots: Object.keys(fallbackActiveSlots).length > 0 ? fallbackActiveSlots : undefined,
+        });
       }
     } else if (child.tag === 'Skills') {
-      const activeSkillSetId = Number(child.attrs.activeSkillSet) || 1;
+      const parsedActiveSkillSet = Number(child.attrs.activeSkillSet);
+      if (Number.isInteger(parsedActiveSkillSet) && parsedActiveSkillSet >= 1) {
+        activeSkillSetId = parsedActiveSkillSet;
+      }
       const skillSetEls = child.children.filter((c) => c.tag === 'SkillSet');
-      const targetSkillContainers =
-        skillSetEls.length > 0
-          ? (skillSetEls.find((s) => Number(s.attrs.id) === activeSkillSetId) ?? skillSetEls[0]).children
-          : child.children;
-
-      for (const skillEl of targetSkillContainers) {
-        if (skillEl.tag !== 'Skill') continue;
-        const gems: PobGem[] = [];
-        for (const gemEl of skillEl.children) {
-          if (gemEl.tag !== 'Gem' && gemEl.tag !== 'Ability') continue;
-          const nameSpec = (gemEl.attrs.nameSpec || gemEl.attrs.skillId || '').trim();
-          if (!nameSpec) continue;
-          gems.push({
-            nameSpec,
-            skillId: gemEl.attrs.skillId || undefined,
-            gemId: gemEl.attrs.gemId || undefined,
-            variantId: gemEl.attrs.variantId || undefined,
-            level: Math.min(40, Math.max(1, Number(gemEl.attrs.level) || 20)),
-            quality: Math.min(30, Math.max(0, Number(gemEl.attrs.quality) || 0)),
-            enabled: parseBoolAttr(gemEl.attrs.enabled, true),
-            count: Math.min(100, Math.max(1, Number(gemEl.attrs.count) || 1)),
+      if (skillSetEls.length > 0) {
+        for (const setEl of skillSetEls) {
+          const setId = Number(setEl.attrs.id) || skillSets.length + 1;
+          skillSets.push({
+            id: setId,
+            title: setEl.attrs.title || `Set ${setId}`,
+            skillGroups: parseSkillContainer(setEl.children),
           });
         }
-        skillGroups.push({
-          label: skillEl.attrs.label || '',
-          slot: skillEl.attrs.slot || '',
-          enabled: parseBoolAttr(skillEl.attrs.enabled, true),
-          includeInFullDps: parseBoolAttr(skillEl.attrs.includeInFullDPS ?? skillEl.attrs.includeInFullDps, true),
-          mainActiveSkill: Math.max(1, Number(skillEl.attrs.mainActiveSkill) || 1),
-          gems,
-        });
+        const activeSet = skillSets.find((s) => s.id === activeSkillSetId) ?? skillSets[0];
+        activeSkillSetId = activeSet.id;
+        skillGroups = activeSet.skillGroups;
+      } else {
+        skillGroups = parseSkillContainer(child.children);
+        skillSets.push({ id: 1, title: 'Default', skillGroups });
+        activeSkillSetId = 1;
       }
     } else if (child.tag === 'Config') {
       const activeConfigSetId = Number(child.attrs.activeConfigSet) || 1;
@@ -677,10 +757,12 @@ export function parsePobXml(
     mainSocketGroup,
     activeSpecIndex: clampedSpecIndex,
     activeItemSetId,
+    activeSkillSetId: skillSets.length > 0 ? activeSkillSetId : undefined,
     treeSpecs,
     items,
     itemSets,
     skillGroups,
+    skillSets: skillSets.length > 0 ? skillSets : undefined,
     config: {
       enemyIsBoss,
       enemyLevel,
@@ -737,18 +819,18 @@ export function serializePobXml(doc: PobBuildDocument): string {
       `ascendClassId="${spec.ascendClassId}"`,
       `nodes="${spec.nodes.join(',')}"`,
     ];
+    if (spec.secondaryAscendClassId !== undefined) {
+      attrParts.push(`secondaryAscendClassId="${spec.secondaryAscendClassId}"`);
+    }
+    if (spec.masteryEffects) {
+      attrParts.push(`masteryEffects="${escapeXml(spec.masteryEffects)}"`);
+    }
     if (spec.plannedNodes.length > 0) {
       attrParts.push(`poetoolkitPlannedNodes="${spec.plannedNodes.join(',')}"`);
     }
     const attrChoicesStr = formatAttributeChoices(spec.attributeChoices);
     if (attrChoicesStr) {
       attrParts.push(`poetoolkitAttributeChoices="${escapeXml(attrChoicesStr)}"`);
-    }
-    if (spec.weaponSet1Nodes.length > 0) {
-      attrParts.push(`weaponSet1Nodes="${spec.weaponSet1Nodes.join(',')}"`);
-    }
-    if (spec.weaponSet2Nodes.length > 0) {
-      attrParts.push(`weaponSet2Nodes="${spec.weaponSet2Nodes.join(',')}"`);
     }
 
     lines.push(`\t\t<Spec ${attrParts.join(' ')}>`);
@@ -765,6 +847,12 @@ export function serializePobXml(doc: PobBuildDocument): string {
     } else {
       lines.push('\t\t\t<Sockets/>');
     }
+    if (spec.weaponSet1Nodes.length > 0) {
+      lines.push(`\t\t\t<WeaponSet1 nodes="${spec.weaponSet1Nodes.join(',')}"/>`);
+    }
+    if (spec.weaponSet2Nodes.length > 0) {
+      lines.push(`\t\t\t<WeaponSet2 nodes="${spec.weaponSet2Nodes.join(',')}"/>`);
+    }
     lines.push('\t\t</Spec>');
   }
   lines.push('\t</Tree>');
@@ -778,41 +866,61 @@ export function serializePobXml(doc: PobBuildDocument): string {
   const sets = doc.itemSets.length > 0 ? doc.itemSets : [{ id: 1, title: 'Default', slots: {} }];
   for (const set of sets) {
     lines.push(`\t\t<ItemSet id="${set.id}" title="${escapeXml(set.title)}">`);
-    for (const [slotName, itemId] of Object.entries(set.slots)) {
-      lines.push(`\t\t\t<Slot name="${escapeXml(slotName)}" itemId="${itemId}"/>`);
+    const slotNames = new Set<string>([
+      ...Object.keys(set.slots),
+      ...Object.keys(set.activeSlots ?? {}),
+    ]);
+    for (const slotName of slotNames) {
+      const itemId = set.slots[slotName];
+      const isActive = Boolean(set.activeSlots?.[slotName]);
+      const parts = [`name="${escapeXml(slotName)}"`];
+      if (itemId !== undefined) parts.push(`itemId="${itemId}"`);
+      if (isActive) parts.push('active="true"');
+      lines.push(`\t\t\t<Slot ${parts.join(' ')}/>`);
     }
     lines.push('\t\t</ItemSet>');
   }
   lines.push('\t</Items>');
 
   // <Skills>
-  lines.push('\t<Skills activeSkillSet="1">');
-  lines.push('\t\t<SkillSet id="1">');
-  for (const group of doc.skillGroups) {
-    const attrs = [
-      `enabled="${group.enabled ? 'true' : 'false'}"`,
-      `includeInFullDPS="${group.includeInFullDps ? 'true' : 'false'}"`,
-      `mainActiveSkill="${group.mainActiveSkill}"`,
-    ];
-    if (group.slot) attrs.push(`slot="${escapeXml(group.slot)}"`);
-    if (group.label) attrs.push(`label="${escapeXml(group.label)}"`);
-    lines.push(`\t\t\t<Skill ${attrs.join(' ')}>`);
-    for (const gem of group.gems) {
-      const gemAttrs = [
-        `nameSpec="${escapeXml(gem.nameSpec)}"`,
-        `level="${gem.level}"`,
-        `quality="${gem.quality}"`,
-        `enabled="${gem.enabled ? 'true' : 'false'}"`,
-        `count="${gem.count}"`,
+  const activeSkillSetId = doc.activeSkillSetId ?? doc.skillSets?.[0]?.id ?? 1;
+  const skillSetsToEmit: PobSkillSet[] =
+    doc.skillSets && doc.skillSets.length > 0
+      ? doc.skillSets.map((set) =>
+          set.id === activeSkillSetId ? { ...set, skillGroups: doc.skillGroups } : set,
+        )
+      : [{ id: 1, title: 'Default', skillGroups: doc.skillGroups }];
+  lines.push(`\t<Skills activeSkillSet="${activeSkillSetId}">`);
+  for (const skillSet of skillSetsToEmit) {
+    const titleAttr = skillSet.title ? ` title="${escapeXml(skillSet.title)}"` : '';
+    lines.push(`\t\t<SkillSet id="${skillSet.id}"${titleAttr}>`);
+    for (const group of skillSet.skillGroups) {
+      const attrs = [
+        `enabled="${group.enabled ? 'true' : 'false'}"`,
+        `includeInFullDPS="${group.includeInFullDps ? 'true' : 'false'}"`,
+        `mainActiveSkill="${group.mainActiveSkill}"`,
       ];
-      if (gem.skillId) gemAttrs.push(`skillId="${escapeXml(gem.skillId)}"`);
-      if (gem.gemId) gemAttrs.push(`gemId="${escapeXml(gem.gemId)}"`);
-      if (gem.variantId) gemAttrs.push(`variantId="${escapeXml(gem.variantId)}"`);
-      lines.push(`\t\t\t\t<Gem ${gemAttrs.join(' ')}/>`);
+      if (group.slot) attrs.push(`slot="${escapeXml(group.slot)}"`);
+      if (group.label) attrs.push(`label="${escapeXml(group.label)}"`);
+      if (group.source) attrs.push(`source="${escapeXml(group.source)}"`);
+      lines.push(`\t\t\t<Skill ${attrs.join(' ')}>`);
+      for (const gem of group.gems) {
+        const gemAttrs = [
+          `nameSpec="${escapeXml(gem.nameSpec)}"`,
+          `level="${gem.level}"`,
+          `quality="${gem.quality}"`,
+          `enabled="${gem.enabled ? 'true' : 'false'}"`,
+          `count="${gem.count}"`,
+        ];
+        if (gem.skillId) gemAttrs.push(`skillId="${escapeXml(gem.skillId)}"`);
+        if (gem.gemId) gemAttrs.push(`gemId="${escapeXml(gem.gemId)}"`);
+        if (gem.variantId) gemAttrs.push(`variantId="${escapeXml(gem.variantId)}"`);
+        lines.push(`\t\t\t\t<Gem ${gemAttrs.join(' ')}/>`);
+      }
+      lines.push('\t\t\t</Skill>');
     }
-    lines.push('\t\t\t</Skill>');
+    lines.push('\t\t</SkillSet>');
   }
-  lines.push('\t\t</SkillSet>');
   lines.push('\t</Skills>');
 
   // <Config>
@@ -824,6 +932,8 @@ export function serializePobXml(doc: PobBuildDocument): string {
   }
   if (doc.config.enemyLevel !== undefined) {
     mergedConfig.enemyLevel = doc.config.enemyLevel;
+  } else {
+    delete mergedConfig.enemyLevel;
   }
   lines.push('\t<Config activeConfigSet="1">');
   lines.push('\t\t<ConfigSet id="1" title="Default">');

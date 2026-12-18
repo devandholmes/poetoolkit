@@ -19,15 +19,22 @@ import type {
 export const POB_ASSET_SCHEME = 'pob-asset';
 
 /**
+ * Fixed hostname inside `pob-asset://` URLs. Putting a bare numeric runtime version (`0.26.0`)
+ * directly in the host of a Chromium standard scheme triggers IPv4 canonicalization (`0.26.0.0`),
+ * so the runtime version lives in the first path segment instead.
+ */
+export const POB_ASSET_HOST = 'runtime';
+
+/**
  * Builds the `pob-asset://` URL of a tree artwork sheet.
  *
  * @param runtimeVersion - Installed runtime version (e.g. `0.26.0`).
  * @param treeVersion - Tree data version (e.g. `1_0`).
  * @param sheet - Sheet file name (e.g. `skills.webp`).
- * @returns The asset URL, e.g. `pob-asset://0.26.0/1_0/skills.webp`.
+ * @returns The asset URL, e.g. `pob-asset://runtime/0.26.0/1_0/skills.webp`.
  */
 export function pobAssetUrl(runtimeVersion: string, treeVersion: string, sheet: string): string {
-  return `${POB_ASSET_SCHEME}://${encodeURIComponent(runtimeVersion)}/${encodeURIComponent(treeVersion)}/${encodeURIComponent(sheet)}`;
+  return `${POB_ASSET_SCHEME}://${POB_ASSET_HOST}/${encodeURIComponent(runtimeVersion)}/${encodeURIComponent(treeVersion)}/${encodeURIComponent(sheet)}`;
 }
 
 /** Where a sprite lives: its sheet file and pixel rectangle. */

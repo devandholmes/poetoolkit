@@ -72,7 +72,7 @@ function makeGraph(): PobTreeGraph {
 
 describe('PoB passive tree artwork', () => {
   it('builds asset URLs, sprite lookups, frame keys, and the sheets a view needs', () => {
-    expect(pobAssetUrl('0.26.0', '1_0', 'skills.webp')).toBe('pob-asset://0.26.0/1_0/skills.webp');
+    expect(pobAssetUrl('0.26.0', '1_0', 'skills.webp')).toBe('pob-asset://runtime/0.26.0/1_0/skills.webp');
     const graph = makeGraph();
     const index = buildPobTreeSpriteIndex(graph.art);
     expect(index.get('Art/icon.png')).toEqual({ sheet: 'skills.webp', rect: { x: 0, y: 0, w: 54, h: 54 } });

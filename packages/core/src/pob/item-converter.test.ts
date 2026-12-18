@@ -23,16 +23,24 @@ Attacks per Second: 1.25
 164(155-169)% increased Physical Damage
 { Suffix Modifier "of the Tempest" (Tier: 2) — Attribute }
 +32(30-35) to Dexterity
+{ Fractured Modifier "of Heat" (Tier: 1) }
+-10(-15--5)% to Fire Resistance
+{ Desecrated Modifier "of Chaos" (Tier: 1) }
++12% to Chaos Resistance
 (Augmented values include modifiers from runes)
 Note: ~price 2 divine`;
 
     const normalized = normalizeClipboardItemForPob(raw);
     expect(normalized).not.toContain('Prefix Modifier');
+    expect(normalized).not.toContain('Fractured Modifier');
+    expect(normalized).not.toContain('Desecrated Modifier');
     expect(normalized).not.toContain('(155-169)');
+    expect(normalized).not.toContain('(-15--5)');
     expect(normalized).not.toContain('(augmented)');
     expect(normalized).not.toContain('Note:');
     expect(normalized).toContain('164% increased Physical Damage');
     expect(normalized).toContain('+32 to Dexterity');
+    expect(normalized).toContain('-10% to Fire Resistance');
     expect(normalized).toContain('Physical Damage: 82-154');
   });
 
@@ -51,6 +59,14 @@ Note: ~price 2 divine`;
       'Charm 3',
     ]);
     expect(inferCandidatePobSlots({ itemClass: 'Sceptres', rarity: 'Rare' })).toEqual([
+      'Weapon 1',
+      'Weapon 2',
+    ]);
+    expect(inferCandidatePobSlots({ itemClass: 'Spears', rarity: 'Rare' })).toEqual([
+      'Weapon 1',
+      'Weapon 2',
+    ]);
+    expect(inferCandidatePobSlots({ itemClass: 'Flails', rarity: 'Rare' })).toEqual([
       'Weapon 1',
       'Weapon 2',
     ]);

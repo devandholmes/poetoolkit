@@ -273,7 +273,7 @@ export class WindowsInputHookAdapter implements IInputHookAdapter {
       return isPoEItemClipboard(previousClipboard) ? previousClipboard : null;
     }
 
-    if (!this.uiohook) {
+    if (!this.uiohook || this.isInjecting) {
       return isPoEItemClipboard(previousClipboard) ? previousClipboard : null;
     }
 
@@ -340,6 +340,12 @@ export class WindowsInputHookAdapter implements IInputHookAdapter {
       if (!check.allowed) {
         return { ok: false, error: check.reason };
       }
+    } else if (/[\r\n\0]/.test(text) || text.length > 256) {
+      return { ok: false, error: 'Search paste text must be a single line of at most 256 characters.' };
+    }
+
+    if (this.isInjecting) {
+      return { ok: false, error: 'Another input action is already in progress.' };
     }
 
     const previousClipboard = clipboard.readText();

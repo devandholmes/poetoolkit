@@ -21,6 +21,11 @@ queue utilities, runtime smoke-check validator, and the built-in `pob` plugin de
 ```{tsapi} packages/core/src/pob/codec.ts
 ```
 
+## Native PoE 2 in-game Build Planner (`.build` JSON) codec
+
+```{tsapi} packages/core/src/pob/ingame-build-codec.ts
+```
+
 ## Clipboard item normalization & equipping
 
 ```{tsapi} packages/core/src/pob/item-converter.ts

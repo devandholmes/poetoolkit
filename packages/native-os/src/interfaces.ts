@@ -382,6 +382,8 @@ export interface IPlatformPaths {
   getLootFilterDirectory(): string;
   /** Path of PoE 2's `poe2_production_Config.ini` (used for league/account detection). */
   getGameConfigPath(): string;
+  /** Directory watched live by PoE 2's native in-game Build Planner for `.build` JSON files. */
+  getBuildPlannerDirectory(): string;
 }
 
 /** Bundle of platform adapters returned by {@link createNativeOSBridge}. */

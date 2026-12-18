@@ -4,11 +4,73 @@
  *
  * @module
  */
-import { parsePobbInUrl, POETOOLKIT_USER_AGENT, type FetchLike } from '@poetoolkit/core';
+import {
+  parsePobbInUrl,
+  POB_SHARE_CODE_MAX_CHARS,
+  POETOOLKIT_USER_AGENT,
+  type FetchLike,
+  type FetchResponseLike,
+} from '@poetoolkit/core';
 import type { LocalSqliteStore } from '@poetoolkit/native-os';
 
 const POBBIN_CACHE_TTL_MS = 15 * 60_000; // 15 minutes
 const POBBIN_UPLOAD_ENDPOINT = 'https://pobb.in/pob/api/gen';
+const POBBIN_REQUEST_TIMEOUT_MS = 15_000;
+const POBBIN_UPLOAD_RESPONSE_MAX_BYTES = 16 * 1024;
+
+function assertAllowedPobbInResponseUrl(res: FetchResponseLike): void {
+  const finalUrl = res.url;
+  if (!finalUrl) return;
+  let parsed: URL;
+  try {
+    parsed = new URL(finalUrl);
+  } catch {
+    throw new Error('pobb.in redirected to an invalid URL.');
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (parsed.protocol !== 'https:' || (host !== 'pobb.in' && host !== 'www.pobb.in')) {
+    throw new Error(`Blocked redirect from pobb.in to disallowed host "${host}".`);
+  }
+}
+
+async function readBoundedText(res: FetchResponseLike, maxBytes: number): Promise<string> {
+  const contentLength = Number(res.headers.get('content-length'));
+  if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+    throw new Error(`pobb.in response exceeds ${maxBytes} bytes.`);
+  }
+  if (res.body) {
+    const reader = res.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value) continue;
+        total += value.byteLength;
+        if (total > maxBytes) {
+          await reader.cancel().catch(() => undefined);
+          throw new Error(`pobb.in response exceeds ${maxBytes} bytes.`);
+        }
+        chunks.push(value);
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    const merged = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      merged.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return new TextDecoder('utf-8', { fatal: false }).decode(merged);
+  }
+  const text = await res.text();
+  if (Buffer.byteLength(text, 'utf8') > maxBytes) {
+    throw new Error(`pobb.in response exceeds ${maxBytes} bytes.`);
+  }
+  return text;
+}
 
 /**
  * Fetches the raw Path of Building share code from a `pobb.in` link, caching responses
@@ -36,19 +98,32 @@ export async function fetchPobbInShareCode(
     return { shareCode: cached.trim(), canonicalUrl: parsed.canonicalUrl };
   }
 
-  const res = await fetcher(parsed.rawUrl, {
-    headers: {
-      'User-Agent': POETOOLKIT_USER_AGENT,
-      Accept: 'text/plain',
-    },
-  });
-
-  if (!res.ok) {
-    throw new Error(`pobb.in returned HTTP ${res.status} while fetching build.`);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), POBBIN_REQUEST_TIMEOUT_MS);
+  let shareCode: string;
+  try {
+    const res = await fetcher(parsed.rawUrl, {
+      headers: {
+        'User-Agent': POETOOLKIT_USER_AGENT,
+        Accept: 'text/plain',
+      },
+      signal: controller.signal,
+    });
+    assertAllowedPobbInResponseUrl(res);
+    if (!res.ok) {
+      throw new Error(`pobb.in returned HTTP ${res.status} while fetching build.`);
+    }
+    shareCode = (await readBoundedText(res, POB_SHARE_CODE_MAX_CHARS)).trim();
+  } catch (err) {
+    if (controller.signal.aborted) {
+      throw new Error('Request to pobb.in timed out.');
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
   }
 
-  const shareCode = (await res.text()).trim();
-  if (!shareCode || shareCode.startsWith('<!DOCTYPE') || shareCode.startsWith('<html')) {
+  if (!shareCode || /^<!doctype\b|^<html\b/i.test(shareCode)) {
     throw new Error('pobb.in returned an empty or non-PoB response.');
   }
 
@@ -72,22 +147,37 @@ export async function uploadToPobbIn(
   if (!cleaned) {
     throw new Error('Cannot upload an empty PoB share code to pobb.in.');
   }
-
-  const res = await fetcher(POBBIN_UPLOAD_ENDPOINT, {
-    method: 'POST',
-    headers: {
-      'User-Agent': POETOOLKIT_USER_AGENT,
-      'Content-Type': 'text/plain; charset=utf-8',
-      Accept: 'application/json, text/plain',
-    },
-    body: cleaned,
-  });
-
-  if (!res.ok) {
-    throw new Error(`pobb.in upload failed with HTTP ${res.status}.`);
+  if (cleaned.length > POB_SHARE_CODE_MAX_CHARS) {
+    throw new Error(`PoB share code exceeds the ${POB_SHARE_CODE_MAX_CHARS}-character upload limit.`);
   }
 
-  const bodyText = (await res.text()).trim();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), POBBIN_REQUEST_TIMEOUT_MS);
+  let bodyText: string;
+  try {
+    const res = await fetcher(POBBIN_UPLOAD_ENDPOINT, {
+      method: 'POST',
+      headers: {
+        'User-Agent': POETOOLKIT_USER_AGENT,
+        'Content-Type': 'text/plain; charset=utf-8',
+        Accept: 'application/json, text/plain',
+      },
+      body: cleaned,
+      signal: controller.signal,
+    });
+    assertAllowedPobbInResponseUrl(res);
+    if (!res.ok) {
+      throw new Error(`pobb.in upload failed with HTTP ${res.status}.`);
+    }
+    bodyText = (await readBoundedText(res, POBBIN_UPLOAD_RESPONSE_MAX_BYTES)).trim();
+  } catch (err) {
+    if (controller.signal.aborted) {
+      throw new Error('Upload to pobb.in timed out.');
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
   // pobb.in /pob/api/gen returns either `{ "id": "..." }` JSON or a plain ID / URL string
   let id: string | null = null;
   if (bodyText.startsWith('{')) {

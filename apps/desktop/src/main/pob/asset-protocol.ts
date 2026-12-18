@@ -11,9 +11,9 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { POB_ASSET_SCHEME, pobAssetUrl, type PobRuntimeVersionRecord } from '@poetoolkit/core';
+import { POB_ASSET_HOST, POB_ASSET_SCHEME, pobAssetUrl, type PobRuntimeVersionRecord } from '@poetoolkit/core';
 
-export { POB_ASSET_SCHEME, pobAssetUrl };
+export { POB_ASSET_HOST, POB_ASSET_SCHEME, pobAssetUrl };
 
 const TREE_VERSION_RE = /^\d+_\d+$/;
 const SHEET_FILE_RE = /^[A-Za-z0-9._-]+\.webp$/;
@@ -38,8 +38,8 @@ function textResponse(status: number, body: string): Response {
 
 /**
  * Creates the `protocol.handle` callback for {@link POB_ASSET_SCHEME}. Resolution is strict: the
- * host must name an installed runtime, the path must be exactly `<treeVersion>/<sheet>.webp`, and
- * the resolved file must stay inside that runtime's `src/TreeData/` folder.
+ * host must be {@link POB_ASSET_HOST}, the path must be `<runtimeVersion>/<treeVersion>/<sheet>.webp`,
+ * and the real resolved file must stay inside that runtime's `src/TreeData/` folder.
  *
  * @param deps - Runtime lookup and plugin enablement.
  * @returns A request handler returning the sheet bytes or a 4xx response.
@@ -53,27 +53,41 @@ export function createPobAssetHandler(deps: PobAssetHandlerDeps): (request: Requ
     } catch {
       return textResponse(400, 'Bad URL.');
     }
-    const runtimeVersion = decodeURIComponent(url.hostname);
-    const parts = url.pathname.split('/').filter(Boolean).map(decodeURIComponent);
-    if (parts.length !== 2 || !TREE_VERSION_RE.test(parts[0]) || !SHEET_FILE_RE.test(parts[1])) {
-      return textResponse(400, 'Expected pob-asset://<runtime>/<treeVersion>/<sheet>.webp');
+    if (url.hostname.toLowerCase() !== POB_ASSET_HOST) {
+      return textResponse(400, `Expected pob-asset://${POB_ASSET_HOST}/<runtime>/<treeVersion>/<sheet>.webp`);
     }
+    let parts: string[];
+    try {
+      parts = url.pathname.split('/').filter(Boolean).map(decodeURIComponent);
+    } catch {
+      return textResponse(400, 'Malformed URL encoding.');
+    }
+    if (parts.length !== 3 || !TREE_VERSION_RE.test(parts[1]) || !SHEET_FILE_RE.test(parts[2])) {
+      return textResponse(400, `Expected pob-asset://${POB_ASSET_HOST}/<runtime>/<treeVersion>/<sheet>.webp`);
+    }
+    const [runtimeVersion, treeVersion, sheetFile] = parts;
     const runtime = deps
       .listRuntimes()
       .find((r) => r.version.toLowerCase() === runtimeVersion.toLowerCase());
     if (!runtime) return textResponse(404, 'Unknown runtime version.');
 
     const treeRoot = path.resolve(runtime.installPath, 'src', 'TreeData');
-    const filePath = path.resolve(treeRoot, parts[0], parts[1]);
+    const filePath = path.resolve(treeRoot, treeVersion, sheetFile);
     if (!filePath.startsWith(`${treeRoot}${path.sep}`)) return textResponse(400, 'Bad path.');
     try {
-      const data = await fs.promises.readFile(filePath);
+      const [realRoot, realFile] = await Promise.all([
+        fs.promises.realpath(treeRoot),
+        fs.promises.realpath(filePath),
+      ]);
+      if (!realFile.startsWith(`${realRoot}${path.sep}`)) {
+        return textResponse(400, 'Bad path.');
+      }
+      const data = await fs.promises.readFile(realFile);
       return new Response(new Uint8Array(data), {
         status: 200,
         headers: {
           'content-type': 'image/webp',
-          'cache-control': 'public, max-age=31536000, immutable',
-          'access-control-allow-origin': '*',
+          'cache-control': 'public, max-age=86400',
         },
       });
     } catch {

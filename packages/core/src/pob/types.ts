@@ -54,17 +54,17 @@ export const PobBuildItemSchema = z.object({
   /** Numeric PoB item ID referenced by `<ItemSet>` slot mappings and jewel sockets. */
   id: z.number().int().min(1),
   /** Raw PoB-compatible item text block inside `<Item id="...">...</Item>`. */
-  rawText: z.string(),
+  rawText: z.string().max(32_000),
   /** Display name parsed from the item header. */
-  name: z.string().default('Unknown Item'),
+  name: z.string().max(200).default('Unknown Item'),
   /** Base item type name (e.g. `Dualstring Bow`, `Gold Ring`). */
-  baseType: z.string().default(''),
+  baseType: z.string().max(200).default(''),
   /** Item rarity label (Normal, Magic, Rare, Unique, etc.). */
-  rarity: z.string().default('Rare'),
+  rarity: z.string().max(32).default('Rare'),
   /** Optional PoE 2 item class (e.g. `Bows`, `Rings`, `Body Armours`). */
-  itemClass: z.string().optional(),
+  itemClass: z.string().max(128).optional(),
   /** Optional PoB unique variant index string. */
-  variant: z.string().optional(),
+  variant: z.string().max(64).optional(),
 });
 
 /** One item inside a PoB build's item pool. */
@@ -75,9 +75,11 @@ export const PobItemSetSchema = z.object({
   /** Numeric PoB item-set identifier. */
   id: z.number().int().min(1).default(1),
   /** User-facing title of the item set. */
-  title: z.string().default('Default'),
+  title: z.string().max(128).default('Default'),
   /** Map from PoB slot name (e.g. `Weapon 1`, `Ring 1`) to item ID in `items`. */
   slots: z.record(z.string(), z.number().int().min(1)).default({}),
+  /** Optional map of slots carrying `active="true"` (e.g. active Flasks and Charms). */
+  activeSlots: z.record(z.string(), z.boolean()).optional(),
 });
 
 /** One equipment loadout (`<ItemSet>`) of a PoB build. */
@@ -86,13 +88,13 @@ export type PobItemSet = z.infer<typeof PobItemSetSchema>;
 /** Schema of a single active skill or support gem inside a PoB `<Skill>` group. */
 export const PobGemSchema = z.object({
   /** Display name of the skill or support gem (PoB `nameSpec`). */
-  nameSpec: z.string().min(1),
+  nameSpec: z.string().min(1).max(160),
   /** Optional upstream PoB `skillId`. */
-  skillId: z.string().optional(),
+  skillId: z.string().max(160).optional(),
   /** Optional upstream PoB `gemId`. */
-  gemId: z.string().optional(),
+  gemId: z.string().max(200).optional(),
   /** Optional upstream PoB `variantId`. */
-  variantId: z.string().optional(),
+  variantId: z.string().max(160).optional(),
   /** Gem level (1–40). */
   level: z.number().int().min(1).max(40).default(20),
   /** Gem quality percentage (0–30). */
@@ -109,9 +111,11 @@ export type PobGem = z.infer<typeof PobGemSchema>;
 /** Schema of a linked skill setup (`<Skill>`) inside `<Skills>`. */
 export const PobSkillGroupSchema = z.object({
   /** Optional custom label for the skill group. */
-  label: z.string().default(''),
+  label: z.string().max(160).default(''),
   /** Equipment slot hosting this skill group (or empty when unassigned). */
-  slot: z.string().default(''),
+  slot: z.string().max(128).default(''),
+  /** Optional upstream `source` attribute for item-granted skills. */
+  source: z.string().max(200).optional(),
   /** Whether the skill group is active in calculations. */
   enabled: z.boolean().default(true),
   /** Whether to include this skill group in PoB's Full DPS total. */
@@ -119,36 +123,53 @@ export const PobSkillGroupSchema = z.object({
   /** 1-based index of the primary active skill gem in this group. */
   mainActiveSkill: z.number().int().min(1).default(1),
   /** Ordered list of active and support gems in this setup. */
-  gems: z.array(PobGemSchema).default([]),
+  gems: z.array(PobGemSchema).max(64).default([]),
 });
 
 /** One skill setup in a PoB build. */
 export type PobSkillGroup = z.infer<typeof PobSkillGroupSchema>;
 
+/** Schema of a skill loadout (`<SkillSet>`) inside `<Skills>`, representing one build stage. */
+export const PobSkillSetSchema = z.object({
+  /** Numeric PoB skill-set identifier. */
+  id: z.number().int().min(1).default(1),
+  /** User-facing title of the skill set (e.g. `Act 1`, `Maps`, `Endgame`). */
+  title: z.string().max(128).default('Default'),
+  /** Skill setups belonging to this skill set. */
+  skillGroups: z.array(PobSkillGroupSchema).max(100).default([]),
+});
+
+/** One skill loadout (`<SkillSet>`) of a PoB build. */
+export type PobSkillSet = z.infer<typeof PobSkillSetSchema>;
+
 /** Schema of one passive skill tree spec (`<Spec>`) inside `<Tree>`. */
 export const PobTreeSpecSchema = z.object({
   /** User-facing spec title (e.g. `Leveling`, `Endgame`). */
-  title: z.string().default('Default'),
-  /** Upstream PoB PoE 2 tree version identifier (e.g. `0_1`, `0_2`, `0_4`). */
-  treeVersion: z.string().default('0_1'),
+  title: z.string().max(128).default('Default'),
+  /** Upstream PoB PoE 2 tree version identifier (e.g. `0_1`, `0_2`, `0_4`, `1_0`). */
+  treeVersion: z.string().max(32).default('0_1'),
   /** Numeric class index matching upstream `TreeData` `classes`. */
   classId: z.number().int().min(0).default(0),
   /** Numeric ascendancy index within the chosen class (0 = unascended). */
   ascendClassId: z.number().int().min(0).default(0),
+  /** Optional secondary ascendancy index preserved from upstream PoB `<Spec>`. */
+  secondaryAscendClassId: z.number().int().min(0).optional(),
+  /** Optional mastery effects string preserved from upstream PoB `<Spec>`. */
+  masteryEffects: z.string().max(4096).optional(),
   /** Currently allocated passive node IDs. */
-  nodes: z.array(z.number().int().min(0)).default([]),
+  nodes: z.array(z.number().int().min(0)).max(2000).default([]),
   /** Ordered progression queue of planned passive node IDs for leveling guidance. */
-  plannedNodes: z.array(z.number().int().min(0)).default([]),
+  plannedNodes: z.array(z.number().int().min(0)).max(2000).default([]),
   /** Passive node IDs allocated specifically to PoE 2 Weapon Set I. */
-  weaponSet1Nodes: z.array(z.number().int().min(0)).default([]),
+  weaponSet1Nodes: z.array(z.number().int().min(0)).max(2000).default([]),
   /** Passive node IDs allocated specifically to PoE 2 Weapon Set II. */
-  weaponSet2Nodes: z.array(z.number().int().min(0)).default([]),
+  weaponSet2Nodes: z.array(z.number().int().min(0)).max(2000).default([]),
   /** Jewel socket node ID (stringified) → item ID in `items`. */
   sockets: z.record(z.string(), z.number().int().min(1)).default({}),
   /** Attribute travel node ID (stringified) → chosen attribute (`str` | `dex` | `int`). */
   attributeChoices: z.record(z.string(), z.enum(['str', 'dex', 'int'])).default({}),
   /** Optional raw passive-tree URL preserved from `<URL>` inside `<Spec>`. */
-  url: z.string().optional(),
+  url: z.string().max(8192).optional(),
 });
 
 /** One passive tree specialization of a PoB build. */
@@ -173,37 +194,41 @@ export type PobBuildConfig = z.infer<typeof PobBuildConfigSchema>;
  */
 export const PobBuildDocumentSchema = z.object({
   /** Stable local build ID (UUID or slug). */
-  id: z.string().min(1),
+  id: z.string().min(1).max(128),
   /** User-facing build name. */
   name: z.string().min(1).max(120).default('Untitled PoE 2 Build'),
   /** Base PoE 2 class name (e.g. `Ranger`, `Sorceress`, `Monk`, `Warrior`, `Witch`, `Mercenary`, `Huntress`). */
-  className: z.string().default('Ranger'),
+  className: z.string().max(64).default('Ranger'),
   /** Ascendancy name (`None` or empty when unascended). */
-  ascendancyName: z.string().default('None'),
+  ascendancyName: z.string().max(64).default('None'),
   /** Character level (1–100). */
   level: z.number().int().min(1).max(100).default(1),
   /** Free-form build notes stored in `<Notes>`. */
-  notes: z.string().default(''),
-  /** Optional originating `pobb.in` URL when imported from the web. */
-  sourceUrl: z.string().optional(),
+  notes: z.string().max(200_000).default(''),
+  /** Optional originating `pobb.in` or guide URL when imported from the web. */
+  sourceUrl: z.string().max(512).optional(),
   /** 1-based index of the primary `<Skill>` group used for DPS calculations. */
   mainSocketGroup: z.number().int().min(1).default(1),
   /** 0-based index into `treeSpecs` for the active passive tree specialization. */
   activeSpecIndex: z.number().int().min(0).default(0),
   /** Active `PobItemSet.id` from `itemSets`. */
   activeItemSetId: z.number().int().min(1).default(1),
+  /** Active `PobSkillSet.id` from `skillSets` (defaults to `1` when omitted). */
+  activeSkillSetId: z.number().int().min(1).optional(),
   /** Passive tree specializations (`<Tree><Spec .../></Tree>`). */
-  treeSpecs: z.array(PobTreeSpecSchema).default([]),
+  treeSpecs: z.array(PobTreeSpecSchema).max(50).default([]),
   /** Item pool (`<Items><Item .../></Items>`). */
-  items: z.array(PobBuildItemSchema).default([]),
+  items: z.array(PobBuildItemSchema).max(500).default([]),
   /** Equipment loadouts (`<Items><ItemSet .../></Items>`). */
-  itemSets: z.array(PobItemSetSchema).default([]),
-  /** Skill setups (`<Skills><Skill .../></Skills>`). */
-  skillGroups: z.array(PobSkillGroupSchema).default([]),
+  itemSets: z.array(PobItemSetSchema).max(50).default([]),
+  /** Active skill setups (`<Skills><Skill .../></Skills>`). */
+  skillGroups: z.array(PobSkillGroupSchema).max(100).default([]),
+  /** All skill loadouts (`<Skills><SkillSet .../></Skills>`) preserved for multi-stage builds. */
+  skillSets: z.array(PobSkillSetSchema).max(50).optional(),
   /** Combat & environment configuration (`<Config>`). */
   config: PobBuildConfigSchema.default({}),
   /** Unknown `<PathOfBuilding2>` XML fragments preserved verbatim for lossless re-export. */
-  passthroughXml: z.array(z.string()).default([]),
+  passthroughXml: z.array(z.string().max(1_000_000)).max(64).default([]),
   /** Epoch milliseconds when this build was created locally. */
   createdAtMs: z.number().default(0),
   /** Epoch milliseconds when this build was last modified. */
@@ -439,6 +464,8 @@ export type PobTreeNodeKind =
 export interface PobTreeNode {
   /** Numeric PoE 2 passive skill ID. */
   id: number;
+  /** Upstream GGG `PassiveSkills` table string ID (e.g. `strength89`, `AscendancyWarrior1Notable4`). */
+  stringId?: string;
   /** Display name (used for search and `Ctrl+F` in-game search bar copy). */
   name: string;
   /** Node category controlling size, shape, and color on the tree canvas. */
@@ -588,6 +615,8 @@ export interface PobTreeAscendancy {
   id: number;
   /** Display name (e.g. `Deadeye`, `Stormweaver`, `Invoker`). */
   name: string;
+  /** Upstream GGG internal ascendancy ID (e.g. `Warrior1`, `Witch1`, `Ranger1`). */
+  internalId?: string;
   /** Optional starting passive node ID of this ascendancy cluster. */
   startNodeId?: number;
 }
@@ -809,4 +838,56 @@ export interface PobNextPassiveNodeEntry {
   reachableNow: boolean;
   /** Optional ascendancy name if this node is in an ascendancy cluster. */
   ascendancyName?: string;
+}
+
+/** One skill or support gem entry exported from upstream `src/Data/Gems.lua`. */
+export interface PobGemCatalogEntry {
+  /** PoB XML `gemId` key in `data.gems` (e.g. `Metadata/Items/Gems/SkillGemCompressedDurationSupport`). */
+  gemId: string;
+  /** Official GGG `BaseItemTypes` ID used in `.build` JSON (e.g. `Metadata/Items/Gems/SupportGemFastForward`). */
+  gameId: string;
+  /** Display name (e.g. `Earthquake`, `Compressed Duration I`). */
+  name: string;
+  /** Optional upstream `variantId`. */
+  variantId?: string;
+  /** Optional upstream `grantedEffectId` (PoB XML `skillId`). */
+  grantedEffectId?: string;
+  /** Optional `baseTypeName` if distinct from `name`. */
+  baseTypeName?: string;
+  /** `true` for support gems. */
+  isSupport: boolean;
+  /** `true` for meta gems (not natively supported by PoE 2's in-game Build Planner). */
+  isMeta: boolean;
+}
+
+/** One unique item template indexed from upstream `src/Data/Uniques/*.lua`. */
+export interface PobUniqueCatalogEntry {
+  /** Exact GGG Unique item name (`Words` table `UniqueName`, e.g. `Kalandra's Touch`). */
+  name: string;
+  /** Item base type (e.g. `Ring`, `Gold Ring`). */
+  baseType: string;
+  /** Clean PoB-compatible item text block for hydrating `.build` imports. */
+  rawText: string;
+}
+
+/** Mapping from a PoB equipment slot name to a GGG `.build` `inventory_slots` coordinate. */
+export interface PobInventorySlotMapping {
+  /** GGG `Inventories` table ID (e.g. `Weapon1`, `Offhand1`, `Helm1`, `Flask1`). */
+  inventoryId: string;
+  /** Zero-based horizontal slot coordinate (e.g. `0` for Flask 1, `1` for Flask 2, `2..4` for Charms). */
+  slotX: number;
+  /** Zero-based vertical slot coordinate (defaults to `0`). */
+  slotY?: number;
+}
+
+/** Upstream `PathOfBuilding-PoE2` lookup tables used for `.build` JSON export and import. */
+export interface PobPlannerCatalog {
+  /** Upstream `PathOfBuilding-PoE2` runtime version that generated this catalog. */
+  runtimeVersion: string;
+  /** All active, support, and meta gems from `src/Data/Gems.lua`. */
+  gems: PobGemCatalogEntry[];
+  /** Unique item templates indexed from `src/Data/Uniques/*.lua`. */
+  uniques: PobUniqueCatalogEntry[];
+  /** Optional slot mapping from `src/Data/InventorySlots.lua` (PoB slot name → GGG slot). */
+  inventorySlots?: Record<string, PobInventorySlotMapping>;
 }

@@ -76,9 +76,11 @@ export function subscribeBridgeEvents(ctx: MainContext): void {
       ctx.state.currentZone = event.zoneName;
     } else if (event.type === 'level-up') {
       // Client.txt also logs party members' level-ups; only the player's own character counts.
-      const levelUp = { ...event, isOwnCharacter: ctx.services.pob.handleLevelUp(event) };
+      // PobService returns undefined when the plugin is disabled (zero side effects).
+      const isOwnCharacter = ctx.services.pob.handleLevelUp(event);
+      const levelUp = isOwnCharacter !== undefined ? { ...event, isOwnCharacter } : event;
       event = levelUp;
-      if (levelUp.isOwnCharacter) {
+      if (isOwnCharacter) {
         ctx.state.characterLevel = {
           characterName: levelUp.characterName,
           className: levelUp.className,

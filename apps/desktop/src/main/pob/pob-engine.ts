@@ -14,6 +14,7 @@ import type {
   PobCalculationSummary,
   PobItemSlotComparison,
   PobNodeDeltaResult,
+  PobPlannerCatalog,
   PobTreeArtReport,
   PobTreeGraph,
 } from '@poetoolkit/core';
@@ -82,6 +83,8 @@ export interface PobEngineCallOptions {
 export interface PobSmokeProbeResult {
   /** `true` when the staged runtime booted and passed all calculation + tree sanity checks. */
   ok: boolean;
+  /** `true` when failure was caused by a local host/WASM/timeout problem rather than the release itself. */
+  transient?: boolean;
   /** Human-readable failure reasons when `ok` is `false`. */
   reasons: string[];
   /** Tree version reported by the staged runtime. */
@@ -106,6 +109,8 @@ export interface IPobLuaEngine {
   calculateBuild(xml: string): Promise<PobCalculationSummary>;
   /** Exports the resolved upstream passive tree graph. */
   getTreeGraph(treeVersion?: string): Promise<PobTreeGraph>;
+  /** Exports the upstream gem, unique, and inventory-slot catalog for `.build` JSON conversion. */
+  getPlannerCatalog?(): Promise<PobPlannerCatalog>;
   /** Evaluates a candidate clipboard item across one or more equipment slots. */
   evaluateItemDelta(
     params: {
@@ -289,11 +294,24 @@ export class PobLuaWorkerEngine implements IPobLuaEngine {
 
     this.dispose();
     const gen = this.generation;
+
+    // Resolve paths before spawning the worker so a missing WASM/bundle never leaks a thread or
+    // leaves `workerState` stuck in `'starting'`.
+    let workerPath: string;
+    let wasmPath: string;
+    try {
+      workerPath = this.workerPath();
+      wasmPath = this.wasmPath();
+    } catch (err) {
+      this.workerState = 'error';
+      throw err;
+    }
+
     this.workerState = 'starting';
     this.activeDir = normalizedDir;
     this.activeVersion = runtimeVersion;
 
-    const worker = new Worker(this.workerPath(), { resourceLimits: POB_WORKER_RESOURCE_LIMITS });
+    const worker = new Worker(workerPath, { resourceLimits: POB_WORKER_RESOURCE_LIMITS });
     this.worker = worker;
 
     worker.on('message', (msg: PobWorkerResponse) => {
@@ -316,7 +334,7 @@ export class PobLuaWorkerEngine implements IPobLuaEngine {
         type: 'init',
         runtimeDir: normalizedDir,
         runtimeVersion,
-        wasmPath: this.wasmPath(),
+        wasmPath,
         wasmSha256: this.wasmSha256(),
         debug: this.debug,
       },
@@ -330,8 +348,12 @@ export class PobLuaWorkerEngine implements IPobLuaEngine {
         return res;
       },
       (err: unknown) => {
-        if (gen === this.generation && this.workerState === 'starting') {
-          this.workerState = 'error';
+        if (gen === this.generation && this.worker === worker) {
+          this.recycle(
+            err instanceof PobEngineError
+              ? err
+              : new PobEngineError('WORKER_ERROR', err instanceof Error ? err.message : String(err)),
+          );
         }
         throw err;
       },
@@ -351,6 +373,10 @@ export class PobLuaWorkerEngine implements IPobLuaEngine {
 
   async getTreeGraph(treeVersion?: string): Promise<PobTreeGraph> {
     return this.enqueue<PobTreeGraph>({ type: 'getTreeGraph', treeVersion }, this.timeouts.getTreeGraph);
+  }
+
+  async getPlannerCatalog(): Promise<PobPlannerCatalog> {
+    return this.enqueue<PobPlannerCatalog>({ type: 'getPlannerCatalog' }, this.timeouts.getTreeGraph);
   }
 
   async evaluateItemDelta(
@@ -450,9 +476,12 @@ export class PobLuaWorkerEngine implements IPobLuaEngine {
       );
       return await callProbe<PobSmokeProbeResult>({ type: 'smokeCheck' }, 20_000);
     } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      const transient = /timed out|Lua WASM|rainsi-lua|lua-5\.2\.4\.wasm/i.test(message);
       return {
         ok: false,
-        reasons: [err instanceof Error ? err.message : String(err)],
+        transient,
+        reasons: [message],
       };
     } finally {
       void probe.terminate();

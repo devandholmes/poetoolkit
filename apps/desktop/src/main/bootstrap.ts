@@ -185,12 +185,28 @@ export async function bootstrap(resources: MainResources): Promise<void> {
         sendToRenderer(windowRef, 'event:pobActiveBuildChanged', payload);
       },
       readClipboardText: () => clipboard.readText(),
+      getDefaultBuildPlannerDir: () => nativeBridge.paths.getBuildPlannerDirectory(),
       isSyntheticClipboardActive: () => Boolean(nativeBridge.input.isSyntheticClipboardActive?.()),
       // Only in-game copies matter: never read the system clipboard while PoE 2 is not running
       // or not in front (companion mode), so copies in other apps are never inspected.
       shouldObserveClipboard: () => {
         const st = nativeBridge.overlay.getStatus();
-        return st.gameFocused || (st.gameAttached && st.mode === 'interactive');
+        return (
+          st.gameFocused ||
+          (st.gameAttached && st.mode === 'interactive' && Boolean(windowRef.getMainWindow()?.isFocused()))
+        );
+      },
+      onClearRuntimePin: (failedVersion) => {
+        void registry
+          .updatePluginConfig(POB_PLUGIN.manifest.id, { pinnedRuntimeVersion: '' })
+          .then(() => {
+            settings.update({ plugins: registry.exportPersistedStates() });
+            sendToRenderer(windowRef, 'event:pluginsChanged', registry.listSnapshots());
+            log('warn', 'POB', 'runtime:pin-cleared-after-boot-failure', { failedVersion });
+          })
+          .catch(() => {
+            // Non-fatal; next boot still falls back cleanly
+          });
       },
       log,
       debug: debug.enabled,

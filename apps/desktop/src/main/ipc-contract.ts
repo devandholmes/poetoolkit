@@ -93,14 +93,77 @@ export interface PobBuildMutationResult {
   summaryPending?: boolean;
 }
 
-/** Result of exporting a PoB 2 build to share code, XML, or `pobb.in` (`pob:exportBuild`). */
+/** Result of exporting a PoB 2 build to share code, XML, `pobb.in`, or `.build` JSON (`pob:exportBuild`). */
 export interface PobBuildExportResult {
   /** Format produced. */
-  format: 'code' | 'xml' | 'pobbin';
-  /** Share code, formatted `<PathOfBuilding2>` XML, or `pobb.in` link. */
+  format: 'code' | 'xml' | 'pobbin' | 'ingame-json';
+  /** Share code, formatted `<PathOfBuilding2>` XML, `pobb.in` link, or `.build` JSON string. */
   payload: string;
   /** Optional public URL when `format === 'pobbin'`. */
   url?: string;
+  /** Suggested sanitized `.build` filename when `format === 'ingame-json'`. */
+  suggestedFilename?: string;
+  /** Non-fatal export warnings (e.g. skipped meta gems or unmapped IDs). */
+  warnings?: string[];
+}
+
+/** Parameters for syncing a build (single stage, all stages, or a snapshot) to PoE 2's `BuildPlanner` folder. */
+export interface PobSyncToBuildPlannerRequest {
+  /** ID of the saved build to sync. */
+  buildId: string;
+  /** When `true`, writes one `.build` file per stage/spec (`<BuildName> - <Stage>.build`). */
+  allSpecs?: boolean;
+  /** Optional 0-based stage/spec index when exporting a single specific stage. */
+  specIndex?: number;
+  /** Optional progression snapshot ID to export directly as `<BuildName> - <Snapshot>.build`. */
+  snapshotId?: string;
+  /** Optional author attribution stamped into the `.build` file(s). */
+  author?: string;
+}
+
+/** Metadata of one `.build` file written to PoE 2's `BuildPlanner` folder. */
+export interface PobSyncedBuildPlannerFile {
+  /** Sanitized `.build` filename. */
+  filename: string;
+  /** Absolute file path written on disk. */
+  filePath: string;
+  /** Stage or snapshot title represented by this file. */
+  stageTitle: string;
+  /** Zero-based stage/spec index (`-1` for a snapshot). */
+  specIndex: number;
+  /** UTF-8 bytes written. */
+  bytesWritten: number;
+  /** Mapped entity counts for user feedback. */
+  counts: {
+    /** Number of passive nodes exported. */
+    passives: number;
+    /** Number of active skills exported. */
+    skills: number;
+    /** Number of equipment slots exported. */
+    inventorySlots: number;
+  };
+}
+
+/** Result of `pob:syncToBuildPlanner`. */
+export interface PobSyncToBuildPlannerResult {
+  /** Whether sync succeeded. */
+  ok: boolean;
+  /** Target `BuildPlanner` directory written into. */
+  targetDir: string;
+  /** Every `.build` file written atomically. */
+  files: PobSyncedBuildPlannerFile[];
+  /** Non-fatal warnings collected across all synced files. */
+  warnings: string[];
+}
+
+/** Resolved PoE 2 `BuildPlanner` directory info returned by `pob:getBuildPlannerDir`. */
+export interface PobBuildPlannerDirInfo {
+  /** Effective directory currently used for `.build` sync. */
+  resolvedDir: string;
+  /** Platform default `BuildPlanner` directory. */
+  defaultDir: string;
+  /** `true` when the user configured a custom override path. */
+  isCustom: boolean;
 }
 
 /** Parameters for creating a blank PoB 2 build (`pob:createBuild`). */
@@ -125,9 +188,9 @@ export interface PobCreateBuildRequest {
 
 /** Parameters for importing a PoB 2 build (`pob:importBuild`). */
 export interface PobImportBuildRequest {
-  /** Input format (`code`, `xml`, or `pobbin`; auto-detected when unambiguous). */
-  mode: 'code' | 'xml' | 'pobbin';
-  /** PoB share code, raw XML document, or `pobb.in` share URL. */
+  /** Input format (`code`, `xml`, `pobbin`, or `ingame-json`; auto-detected when unambiguous). */
+  mode: 'code' | 'xml' | 'pobbin' | 'ingame-json';
+  /** PoB share code, raw XML document, `pobb.in` share URL, or PoE 2 `.build` JSON text. */
   input: string;
   /** Optional local build name override. */
   name?: string;
@@ -139,8 +202,10 @@ export interface PobImportBuildRequest {
 export interface PobExportBuildRequest {
   /** ID of the saved build to export. */
   buildId: string;
-  /** Target export format (`code`, `xml`, or `pobbin`). */
-  format: 'code' | 'xml' | 'pobbin';
+  /** Target export format (`code`, `xml`, `pobbin`, or `ingame-json`). */
+  format: 'code' | 'xml' | 'pobbin' | 'ingame-json';
+  /** Optional 0-based stage/spec index when `format === 'ingame-json'`. */
+  specIndex?: number;
 }
 
 /** Result of deleting a saved PoB 2 build (`pob:deleteBuild`). */
@@ -634,6 +699,24 @@ export interface PoeToolkitDesktopApi {
    * maintainers and agents; see `docs/guide/pob-upkeep.md`). IPC: `pob:getArtReport`.
    */
   pobGetArtReport(treeVersion?: string): Promise<PobTreeArtReport | null>;
+  /** Opens a file picker to import a PoE 2 native `.build` JSON file. IPC: `pob:importInGameBuildFile`. */
+  pobImportInGameBuildFile(): Promise<PobBuildMutationResult | null>;
+  /** Opens a save dialog to export one stage or snapshot as a `.build` JSON file. IPC: `pob:exportInGameBuildFile`. */
+  pobExportInGameBuildFile(params: {
+    buildId: string;
+    specIndex?: number;
+    snapshotId?: string;
+  }): Promise<{ ok: boolean; filePath?: string; cancelled?: boolean; warnings?: string[]; error?: string }>;
+  /** Atomically writes one stage, all stages, or a snapshot directly to PoE 2's `BuildPlanner` folder. IPC: `pob:syncToBuildPlanner`. */
+  pobSyncToBuildPlanner(params: PobSyncToBuildPlannerRequest): Promise<PobSyncToBuildPlannerResult>;
+  /** Returns the resolved and default PoE 2 `BuildPlanner` directories. IPC: `pob:getBuildPlannerDir`. */
+  pobGetBuildPlannerDir(): Promise<PobBuildPlannerDirInfo>;
+  /** Opens a native folder picker to choose a custom `BuildPlanner` directory override. IPC: `pob:pickBuildPlannerDir`. */
+  pobPickBuildPlannerDir(): Promise<string | null>;
+  /** Opens the configured PoE 2 `BuildPlanner` folder in the OS file manager. IPC: `pob:openBuildPlannerDir`. */
+  pobOpenBuildPlannerDir(): Promise<{ ok: boolean; error?: string }>;
+  /** Clears any auto-learned character name from `Client.txt` level-up tracking. IPC: `pob:resetTrackedCharacter`. */
+  pobResetTrackedCharacter(): Promise<void>;
 
   /** Subscribes to overlay status changes. Event: `event:overlayStatus`. */
   onOverlayStatus(cb: (status: OverlayStatus) => void): () => void;

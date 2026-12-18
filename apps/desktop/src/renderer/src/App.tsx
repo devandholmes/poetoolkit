@@ -233,6 +233,7 @@ function AppShell({ enabledPlugins }: { enabledPlugins: typeof RENDERER_PLUGINS 
                 title={activePlugin.overlayTitle}
               >
                 <PluginErrorBoundary
+                  key={activePlugin.id}
                   pluginId={activePlugin.id}
                   pluginName={activePlugin.overlayTitle}
                   onDisablePlugin={(id) => void setPluginEnabled(id, false)}

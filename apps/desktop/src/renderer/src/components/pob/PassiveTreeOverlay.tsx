@@ -36,6 +36,7 @@ export function PassiveTreeOverlay() {
     pobActiveSummary,
     pobTreeGraph,
     pobTreeLoading,
+    pobTreeError,
     setPobTreeOverlayOpen,
     pobLoadTreeGraph,
     pobSelectBuild,
@@ -53,10 +54,10 @@ export function PassiveTreeOverlay() {
   const [matchCursor, setMatchCursor] = useState(0);
 
   useEffect(() => {
-    if (!pobTreeGraph && !pobTreeLoading) {
+    if (!pobTreeGraph && !pobTreeLoading && !pobTreeError) {
       void pobLoadTreeGraph();
     }
-  }, [pobLoadTreeGraph, pobTreeGraph, pobTreeLoading]);
+  }, [pobLoadTreeGraph, pobTreeError, pobTreeGraph, pobTreeLoading]);
 
   const activeSpec =
     pobActiveBuild?.treeSpecs[pobActiveBuild.activeSpecIndex] ?? pobActiveBuild?.treeSpecs[0];

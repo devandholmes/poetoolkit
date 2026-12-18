@@ -39,8 +39,8 @@ function extensionOf(lowerPath: string): string {
  * @returns Whether the file should be extracted.
  */
 export function isAllowedPobRuntimePath(relPath: string): boolean {
-  const normalized = relPath.replace(/\\/g, '/').replace(/^\/+/, '');
-  if (!normalized || normalized.includes('..') || normalized.startsWith('/')) return false;
+  const normalized = relPath.replace(/\\/g, '/');
+  if (!normalized || normalized.startsWith('/') || normalized.includes('..')) return false;
   if (/^[A-Za-z]:/.test(normalized) || normalized.includes(':')) return false;
 
   const lower = normalized.toLowerCase();

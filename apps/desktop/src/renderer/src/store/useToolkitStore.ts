@@ -53,6 +53,8 @@ import type {
   PobCreateBuildRequest,
   PobEquipItemRequest,
   PobImportBuildRequest,
+  PobSyncToBuildPlannerRequest,
+  PobSyncToBuildPlannerResult,
   PobUpdatePassivesRequest,
 } from '../../../main/ipc-contract.js';
 import { logUiAction, setRendererDebugLogging } from '../lib/debug-log.js';
@@ -220,6 +222,8 @@ export interface ToolkitState {
   pobTreeGraph: PobTreeGraph | null;
   /** `true` while the passive tree graph is loading from Main/Lua worker. */
   pobTreeLoading: boolean;
+  /** Non-null when the last passive tree graph load failed (prevents automatic retry loops). */
+  pobTreeError: string | null;
   /**
    * ID of the plugin whose `FullViewportOverlayComponent` is open (e.g. the PoB passive tree
    * overlay), or `null` when none is open.
@@ -317,16 +321,31 @@ export interface ToolkitState {
   pobDeleteBuild: (id: string) => Promise<void>;
   /** Imports a PoB 2 build from a share code, XML document, or `pobb.in` link. */
   pobImportBuild: (params: PobImportBuildRequest) => Promise<boolean>;
-  /** Opens a native file dialog to import a `.xml` PoB 2 build. */
+  /** Opens a native file dialog to import a `.xml` or `.build` PoB 2 build. */
   pobImportBuildFile: () => Promise<boolean>;
-  /** Exports a saved PoB 2 build as a share code, XML string, or `pobb.in` URL. */
-  pobExportBuild: (buildId: string, format: 'code' | 'xml' | 'pobbin') => Promise<string | null>;
+  /** Opens a native file dialog to import a PoE 2 in-game Build Planner (`.build`) file. */
+  pobImportInGameBuildFile: () => Promise<boolean>;
+  /** Exports a saved PoB 2 build as a share code, XML string, `pobb.in` URL, or `.build` JSON. */
+  pobExportBuild: (
+    buildId: string,
+    format: 'code' | 'xml' | 'pobbin' | 'ingame-json',
+    specIndex?: number,
+  ) => Promise<string | null>;
   /** Opens a native save dialog to write a PoB 2 `.xml` build file. */
   pobExportBuildFile: (buildId: string) => Promise<void>;
+  /** Opens a native save dialog to write a PoE 2 `.build` JSON file for one stage or snapshot. */
+  pobExportInGameBuildFile: (
+    buildId: string,
+    options?: { specIndex?: number; snapshotId?: string },
+  ) => Promise<void>;
+  /** Atomically writes one stage, all stages, or a snapshot straight into PoE 2's `BuildPlanner` folder. */
+  pobSyncToBuildPlanner: (
+    params: PobSyncToBuildPlannerRequest,
+  ) => Promise<PobSyncToBuildPlannerResult | null>;
   /** Triggers an upstream Lua recalculation for a PoB 2 build. */
   pobCalculateBuild: (buildId?: string) => Promise<void>;
-  /** Equips an item into a PoB 2 build slot and recalculates. */
-  pobEquipItem: (params: PobEquipItemRequest) => Promise<void>;
+  /** Equips an item into a PoB 2 build slot and recalculates. Returns `true` on success. */
+  pobEquipItem: (params: PobEquipItemRequest) => Promise<boolean>;
   /** Equips the currently copied in-game clipboard item into the active build. */
   pobEquipClipboardItem: (slot?: string) => Promise<void>;
   /** Updates passive tree allocations, planned progression queue, or character metadata. */
@@ -450,6 +469,7 @@ export const useToolkitStore = create<ToolkitState>((set, get) => ({
   pobActiveSummary: null,
   pobTreeGraph: null,
   pobTreeLoading: false,
+  pobTreeError: null,
   fullViewportOverlayPluginId: null,
   pobItemDelta: null,
   pobLevelUpPulse: null,
@@ -551,8 +571,10 @@ export const useToolkitStore = create<ToolkitState>((set, get) => ({
           activeTab: fallbackTab,
           // A disabled plugin's full-viewport overlay closes with it.
           ...(isDisabled(state.fullViewportOverlayPluginId) ? { fullViewportOverlayPluginId: null } : {}),
-          // PoB slice: drop a pending upgrade card so it does not reappear on re-enable.
-          ...(isDisabled(POB_PLUGIN.manifest.id) ? { pobItemDelta: null } : {}),
+          // PoB slice: drop transient HUD state so it does not reappear on re-enable.
+          ...(isDisabled(POB_PLUGIN.manifest.id)
+            ? { pobItemDelta: null, pobLevelUpPulse: null }
+            : {}),
         };
       });
     });
@@ -597,6 +619,8 @@ export const useToolkitStore = create<ToolkitState>((set, get) => ({
     api.onPobRuntimeStatus((pobRuntimeStatus) => {
       set((state) => ({
         pobRuntimeStatus,
+        // Clear any prior tree-load error when a runtime becomes ready so the UI can load it.
+        pobTreeError: pobRuntimeStatus.ready ? null : state.pobTreeError,
         // A background install or rollback changes the tree data: reload the graph on next use.
         pobTreeGraph:
           state.pobTreeGraph && pobRuntimeStatus.activeVersion &&
@@ -1010,17 +1034,15 @@ export const useToolkitStore = create<ToolkitState>((set, get) => ({
       return existing;
     }
     if (get().pobTreeLoading) return existing;
-    set({ pobTreeLoading: true });
+    set({ pobTreeLoading: true, pobTreeError: null });
     try {
       const graph = await window.poetoolkit.pobGetTreeGraph(treeVersion);
-      set({ pobTreeGraph: graph, pobTreeLoading: false });
+      set({ pobTreeGraph: graph, pobTreeLoading: false, pobTreeError: null });
       return graph;
     } catch (err) {
-      set({ pobTreeLoading: false });
-      get().showToast(
-        err instanceof Error ? err.message : 'Unable to load PoE 2 passive tree data.',
-        'warn',
-      );
+      const message = err instanceof Error ? err.message : 'Unable to load PoE 2 passive tree data.';
+      set({ pobTreeLoading: false, pobTreeError: message });
+      get().showToast(message, 'warn');
       return null;
     }
   },
@@ -1121,8 +1143,10 @@ export const useToolkitStore = create<ToolkitState>((set, get) => ({
         pobBuilds: res.builds,
       });
       get().showToast(
-        `Imported "${res.doc.name}" (Lv ${res.doc.level} ${res.doc.ascendancyName !== 'None' ? res.doc.ascendancyName : res.doc.className})`,
-        'success',
+        res.warnings?.length
+          ? `Imported "${res.doc.name}" (${res.warnings[0]})`
+          : `Imported "${res.doc.name}" (Lv ${res.doc.level} ${res.doc.ascendancyName !== 'None' ? res.doc.ascendancyName : res.doc.className})`,
+        res.warnings?.length ? 'info' : 'success',
       );
       return true;
     } catch (err) {
@@ -1143,27 +1167,61 @@ export const useToolkitStore = create<ToolkitState>((set, get) => ({
         pobActiveSummary: res.summary,
         pobBuilds: res.builds,
       });
-      get().showToast(`Imported "${res.doc.name}" from XML file`, 'success');
+      get().showToast(
+        res.warnings?.length
+          ? `Imported "${res.doc.name}" (${res.warnings[0]})`
+          : `Imported "${res.doc.name}" from file`,
+        res.warnings?.length ? 'info' : 'success',
+      );
       return true;
     } catch (err) {
-      get().showToast(err instanceof Error ? err.message : 'Failed to import XML file.', 'warn');
+      get().showToast(err instanceof Error ? err.message : 'Failed to import build file.', 'warn');
       return false;
     } finally {
       set({ pobBusy: false });
     }
   },
 
-  pobExportBuild: async (buildId, format) => {
+  pobImportInGameBuildFile: async () => {
     set({ pobBusy: true });
     try {
-      const res = await window.poetoolkit.pobExportBuild({ buildId, format });
+      const res = await window.poetoolkit.pobImportInGameBuildFile();
+      if (!res) return false;
+      set({
+        pobActiveBuild: res.doc,
+        pobActiveSummary: res.summary,
+        pobBuilds: res.builds,
+      });
+      get().showToast(
+        res.warnings?.length
+          ? `Imported .build "${res.doc.name}" (${res.warnings[0]})`
+          : `Imported in-game .build "${res.doc.name}"`,
+        res.warnings?.length ? 'info' : 'success',
+      );
+      return true;
+    } catch (err) {
+      get().showToast(err instanceof Error ? err.message : 'Failed to import .build file.', 'warn');
+      return false;
+    } finally {
+      set({ pobBusy: false });
+    }
+  },
+
+  pobExportBuild: async (buildId, format, specIndex) => {
+    set({ pobBusy: true });
+    try {
+      const res = await window.poetoolkit.pobExportBuild({ buildId, format, specIndex });
       await window.poetoolkit.copyText(res.payload);
       get().showToast(
         format === 'pobbin'
           ? `Uploaded & copied pobb.in link: ${res.payload}`
           : format === 'xml'
             ? 'Copied PoB 2 XML to clipboard'
-            : 'Copied PoB 2 share code to clipboard',
+            : format === 'ingame-json'
+              ? res.warnings?.length
+                ? `Copied .build JSON (${res.warnings[0]})`
+                : 'Copied PoE 2 in-game .build JSON to clipboard'
+              : 'Copied PoB 2 share code to clipboard',
         'success',
       );
       return res.payload;
@@ -1185,6 +1243,56 @@ export const useToolkitStore = create<ToolkitState>((set, get) => ({
       }
     } catch (err) {
       get().showToast(err instanceof Error ? err.message : 'Failed to save XML file.', 'warn');
+    }
+  },
+
+  pobExportInGameBuildFile: async (buildId, options) => {
+    set({ pobBusy: true });
+    try {
+      const res = await window.poetoolkit.pobExportInGameBuildFile({
+        buildId,
+        specIndex: options?.specIndex,
+        snapshotId: options?.snapshotId,
+      });
+      if (res.ok) {
+        get().showToast(
+          res.warnings?.length
+            ? `Saved .build file (${res.warnings[0]})`
+            : 'Saved PoE 2 in-game .build file',
+          'success',
+        );
+      } else if (!res.cancelled) {
+        get().showToast(res.error ?? 'Failed to save .build file.', 'warn');
+      }
+    } catch (err) {
+      get().showToast(err instanceof Error ? err.message : 'Failed to save .build file.', 'warn');
+    } finally {
+      set({ pobBusy: false });
+    }
+  },
+
+  pobSyncToBuildPlanner: async (params) => {
+    set({ pobBusy: true });
+    try {
+      const res = await window.poetoolkit.pobSyncToBuildPlanner(params);
+      const count = res.files.length;
+      const summaryLabel =
+        count === 1
+          ? `Synced "${res.files[0].filename}" to PoE 2 BuildPlanner`
+          : `Synced ${count} stage .build files to PoE 2 BuildPlanner`;
+      get().showToast(
+        res.warnings.length > 0 ? `${summaryLabel} (${res.warnings[0]})` : summaryLabel,
+        'success',
+      );
+      return res;
+    } catch (err) {
+      get().showToast(
+        err instanceof Error ? err.message : 'Failed to sync to PoE 2 BuildPlanner.',
+        'warn',
+      );
+      return null;
+    } finally {
+      set({ pobBusy: false });
     }
   },
 
@@ -1212,8 +1320,10 @@ export const useToolkitStore = create<ToolkitState>((set, get) => ({
         pobBuilds: res.builds,
       });
       get().showToast(`Equipped item to ${params.slot}`, 'success');
+      return true;
     } catch (err) {
       get().showToast(err instanceof Error ? err.message : 'Failed to equip item.', 'warn');
+      return false;
     } finally {
       set({ pobBusy: false });
     }
@@ -1259,9 +1369,14 @@ export const useToolkitStore = create<ToolkitState>((set, get) => ({
       }
     } catch (err) {
       get().showToast(err instanceof Error ? err.message : 'Failed to update passives.', 'warn');
-      // Resync with Main so a failed optimistic edit does not linger.
+      // Resync with Main only if the user is still viewing the same build.
       const active = await window.poetoolkit.pobGetActiveBuild().catch(() => null);
-      if (seq === pobTreeEditSeq && active) {
+      if (
+        seq === pobTreeEditSeq &&
+        active &&
+        (!params.buildId || active.doc.id === params.buildId) &&
+        (!get().pobActiveBuild || get().pobActiveBuild?.id === active.doc.id)
+      ) {
         set({ pobActiveBuild: active.doc, pobActiveSummary: active.summary });
       }
     } finally {
@@ -1271,16 +1386,18 @@ export const useToolkitStore = create<ToolkitState>((set, get) => ({
 
   pobEditPassiveTree: (buildId, edit) => {
     const current = get().pobActiveBuild;
+    let specIndex: number | undefined;
     if (current && current.id === buildId) {
       // Optimistic: apply the same pure edit Main applies, so the tree updates instantly.
       const specIdx = Math.max(0, Math.min(current.activeSpecIndex, current.treeSpecs.length - 1));
+      specIndex = specIdx;
       const spec = current.treeSpecs[specIdx];
       if (spec) {
         const nextSpecs = current.treeSpecs.map((s, i) => (i === specIdx ? applyPobPassiveTreeEdit(s, edit) : s));
         set({ pobActiveBuild: { ...current, treeSpecs: nextSpecs } });
       }
     }
-    return get().pobUpdatePassives({ buildId, edit });
+    return get().pobUpdatePassives({ buildId, specIndex, edit });
   },
 
   pobCheckRuntimeUpdate: async () => {
@@ -1302,7 +1419,11 @@ export const useToolkitStore = create<ToolkitState>((set, get) => ({
   pobInstallRuntimeUpdate: async () => {
     try {
       const status = await window.poetoolkit.pobInstallRuntimeUpdate();
-      set({ pobRuntimeStatus: status, pobTreeGraph: null });
+      set((state) => ({
+        pobRuntimeStatus: status,
+        pobTreeGraph: status.updateStatus === 'ready' ? null : state.pobTreeGraph,
+        pobTreeError: status.updateStatus === 'ready' ? null : state.pobTreeError,
+      }));
       if (status.updateStatus === 'ready') {
         // Installing a release on purpose ends a pin, so automatic updates resume.
         if (selectPluginConfig(get().plugins, POB_PLUGIN).pinnedRuntimeVersion) {
@@ -1323,7 +1444,11 @@ export const useToolkitStore = create<ToolkitState>((set, get) => ({
   pobRollbackRuntime: async (version) => {
     try {
       const status = await window.poetoolkit.pobRollbackRuntime(version);
-      set({ pobRuntimeStatus: status, pobTreeGraph: null });
+      set((state) => ({
+        pobRuntimeStatus: status,
+        pobTreeGraph: status.updateStatus === 'ready' ? null : state.pobTreeGraph,
+        pobTreeError: status.updateStatus === 'ready' ? null : state.pobTreeError,
+      }));
       if (status.updateStatus === 'ready') {
         // A manual switch pins the version, so automatic installs do not undo it.
         await get().updatePluginConfig(POB_PLUGIN.manifest.id, { pinnedRuntimeVersion: version });

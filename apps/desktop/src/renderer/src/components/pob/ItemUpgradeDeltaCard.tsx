@@ -113,16 +113,21 @@ export function ItemUpgradeDeltaCard() {
     };
 
     const onBlur = () => {
-      if (capturingMouseRef.current) setCapturing(false);
+      setCapturing(false);
+    };
+    const onMouseLeave = () => {
+      setCapturing(false);
     };
 
     window.addEventListener('mousemove', onMouseMove, true);
     window.addEventListener('pointerdown', onPointerDown, true);
     window.addEventListener('blur', onBlur);
+    document.addEventListener('mouseleave', onMouseLeave);
     return () => {
       window.removeEventListener('mousemove', onMouseMove, true);
       window.removeEventListener('pointerdown', onPointerDown, true);
       window.removeEventListener('blur', onBlur);
+      document.removeEventListener('mouseleave', onMouseLeave);
       if (
         capturingMouseRef.current &&
         useToolkitStore.getState().overlayStatus.mode === 'hud-passthrough'
@@ -153,7 +158,7 @@ export function ItemUpgradeDeltaCard() {
     setEquipping(true);
     try {
       await releasePassthrough();
-      await pobEquipItem({
+      const ok = await pobEquipItem({
         buildId: pobItemDelta.buildId,
         slot: activeComparison.slot,
         rawOrPobItemText: pobItemDelta.pobItemText,
@@ -162,8 +167,9 @@ export function ItemUpgradeDeltaCard() {
         rarity: pobItemDelta.itemRarity,
         itemClass: pobItemDelta.itemClass,
       });
-      dismissPobItemDelta();
-      showToast(`Equipped "${pobItemDelta.itemName}" to ${activeComparison.slot}`, 'success');
+      if (ok) {
+        dismissPobItemDelta();
+      }
     } finally {
       setEquipping(false);
     }

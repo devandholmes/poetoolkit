@@ -45,6 +45,13 @@ export const PobPluginConfigSchema = z.object({
   trackedCharacterName: z.string().max(64).default(''),
   /** Upstream GitHub repository slug (`owner/repo`) for Lua calculation engine and TreeData updates */
   upstreamRepo: z.string().min(3).default(POB_UPSTREAM_GITHUB_REPO),
+  /**
+   * Optional custom directory override for PoE 2's native in-game `BuildPlanner` folder.
+   * Empty string = use the platform's default Path of Exile 2 `BuildPlanner` directory.
+   */
+  buildPlannerDirOverride: z.string().max(260).default(''),
+  /** Automatically sync saved builds and passive tree edits to PoE 2's in-game `BuildPlanner` folder as `.build` files */
+  autoSyncBuildPlanner: z.boolean().default(false),
 });
 
 /** Validated configuration of the `pob` plugin. */

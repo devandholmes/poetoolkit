@@ -27,6 +27,8 @@ describe('PoB runtime file set', () => {
     expect(isAllowedPobRuntimePath('runtime/SimpleGraphic.dll')).toBe(false);
     expect(isAllowedPobRuntimePath('src/Export/scripts/x.lua')).toBe(false);
     expect(isAllowedPobRuntimePath('src/../../evil.lua')).toBe(false);
+    expect(isAllowedPobRuntimePath('/src/Launch.lua')).toBe(false);
+    expect(isAllowedPobRuntimePath('\\src\\Launch.lua')).toBe(false);
     expect(isAllowedPobRuntimePath('C:/evil.lua')).toBe(false);
     expect(isAllowedPobRuntimePath('src/Modules/a.lua:stream')).toBe(false);
     expect(isAllowedPobRuntimePath('')).toBe(false);

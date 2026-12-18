@@ -704,4 +704,37 @@ describe('pob-pobbin client', () => {
     const uploaded = await uploadToPobbIn('eNrtW1234567890ShareCode', fetcher);
     expect(uploaded.url).toBe('https://pobb.in/AbCdEf1234');
   });
+
+  it('blocks redirects off pobb.in, rejects oversized responses, and enforces case-collision ZIP security', async () => {
+    const evilRedirectFetcher: FetchLike = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      url: 'https://evil.example/steal',
+      headers: { get: () => null },
+      json: async () => ({}),
+      text: async () => 'payload',
+    }));
+    await expect(fetchPobbInShareCode('https://pobb.in/AbCd1234', evilRedirectFetcher)).rejects.toThrow(
+      /disallowed host/i,
+    );
+
+    const htmlFetcher: FetchLike = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      url: 'https://pobb.in/AbCd1234/raw',
+      headers: { get: () => null },
+      json: async () => ({}),
+      text: async () => '<!doctype html><html>Not Found</html>',
+    }));
+    await expect(fetchPobbInShareCode('https://pobb.in/AbCd1234', htmlFetcher)).rejects.toThrow(/non-PoB/i);
+
+    // Case-colliding ZIP entries (Windows NTFS overwrite bypass) must be rejected
+    const collisionZip = makeTestZip([
+      { name: 'src/Launch.lua', content: '-- legitimate' },
+      { name: 'src/LAUNCH.lua', content: '-- tampered' },
+    ]);
+    await expect(extractPobRuntimeZip(collisionZip, makeTempDir('zip-collision-'))).rejects.toThrow(
+      /case-colliding/i,
+    );
+  });
 });

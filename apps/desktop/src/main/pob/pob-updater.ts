@@ -253,7 +253,9 @@ export class PobRuntimeUpdater {
     if (active) return active;
 
     const installed = this.localDb.listPobRuntimeVersions();
-    const surviving = installed.find((v) => v.smokePassed && this.hasLaunchScript(v));
+    const surviving = installed.find(
+      (v) => v.smokePassed && this.hasLaunchScript(v) && !this.getRejectedRelease(v.version),
+    );
     if (surviving) {
       this.localDb.setActivePobRuntimeVersion(surviving.version);
       this.emitStatus({ detail: `Recovered PoB runtime v${surviving.version}` });
@@ -266,20 +268,23 @@ export class PobRuntimeUpdater {
 
   /**
    * Removes leftovers of interrupted operations (`.staging-*`, `.trash-*`, `.downloads/`). Call
-   * once at startup before any update operation runs.
+   * once at startup before any update operation runs. Serialized through the operation queue so
+   * it never deletes an in-flight staging directory.
    */
   async sweepStaleWorkDirs(): Promise<void> {
-    let entries: string[];
-    try {
-      entries = await fs.promises.readdir(this.runtimeBaseDir);
-    } catch {
-      return;
-    }
-    await Promise.all(
-      entries
-        .filter((name) => name.startsWith('.staging-') || name.startsWith('.trash-') || name === '.downloads')
-        .map((name) => removeDirWithRetry(path.join(this.runtimeBaseDir, name))),
-    );
+    return this.runExclusive('sweep', async () => {
+      let entries: string[];
+      try {
+        entries = await fs.promises.readdir(this.runtimeBaseDir);
+      } catch {
+        return;
+      }
+      await Promise.all(
+        entries
+          .filter((name) => name.startsWith('.staging-') || name.startsWith('.trash-') || name === '.downloads')
+          .map((name) => removeDirWithRetry(path.join(this.runtimeBaseDir, name))),
+      );
+    });
   }
 
   /**
@@ -381,8 +386,7 @@ export class PobRuntimeUpdater {
     const newerThanActive =
       !active ||
       (isSemverLike(meta.version) &&
-        isSemverLike(active.version) &&
-        compareSemver(meta.version, active.version) > 0);
+        (!isSemverLike(active.version) || compareSemver(meta.version, active.version) > 0));
     if (!sameVersion && !newerThanActive) return false;
     // A pinned runtime stays active: a newer bundle is still extracted (ready to switch to).
     const activate = sameVersion
@@ -422,6 +426,7 @@ export class PobRuntimeUpdater {
     try {
       const extracted = await extractPobRuntimeZipFile(bundled.zipPath, stagingDir, {
         stripTopLevelDir: false,
+        requireManifestVersion: isSemverLike(version) ? version : undefined,
       });
       const check = extracted.manifestCheck;
       if (check) {
@@ -479,15 +484,18 @@ export class PobRuntimeUpdater {
     return /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo) ? repo : null;
   }
 
-  private async fetchWithTimeout(
+  private async fetchWithTimeout<T>(
     url: string,
     headers: Record<string, string>,
     timeoutMs: number,
-  ): Promise<FetchResponseLike> {
+    readBody?: (res: FetchResponseLike) => Promise<T>,
+  ): Promise<{ res: FetchResponseLike; body?: T }> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      return await this.fetcher(url, { headers, signal: controller.signal });
+      const res = await this.fetcher(url, { headers, signal: controller.signal });
+      const body = readBody ? await readBody(res) : undefined;
+      return { res, body };
     } catch (err) {
       if (controller.signal.aborted) {
         throw new Error(`Request to ${new URL(url).hostname} timed out after ${timeoutMs / 1000}s.`);
@@ -523,10 +531,20 @@ export class PobRuntimeUpdater {
     if (usableCache?.etag) headers['If-None-Match'] = usableCache.etag;
 
     try {
-      const res = await this.fetchWithTimeout(
+      const { res, body: jsonBody } = await this.fetchWithTimeout(
         `https://api.github.com/repos/${repo}/releases/latest`,
         headers,
         METADATA_TIMEOUT_MS,
+        async (response) => {
+          if (response.status === 304 || !response.ok) return undefined;
+          return (await response.json()) as {
+            tag_name?: string;
+            zipball_url?: string;
+            html_url?: string;
+            body?: string;
+            published_at?: string;
+          };
+        },
       );
 
       let release: PobRuntimeReleaseInfo;
@@ -536,7 +554,9 @@ export class PobRuntimeUpdater {
         const remaining = res.headers.get('x-ratelimit-remaining');
         const reset = Number(res.headers.get('x-ratelimit-reset'));
         const retryAfter = Number(res.headers.get('retry-after'));
-        const rateLimited = res.status === 429 || (res.status === 403 && remaining === '0');
+        const rateLimited =
+          res.status === 429 ||
+          (res.status === 403 && (remaining === '0' || (Number.isFinite(retryAfter) && retryAfter > 0)));
         let nextCheckAfterMs: number | undefined;
         if (rateLimited) {
           nextCheckAfterMs = Number.isFinite(retryAfter) && retryAfter > 0
@@ -554,13 +574,7 @@ export class PobRuntimeUpdater {
             : `GitHub Releases API returned HTTP ${res.status}.`,
         });
       } else {
-        const json = (await res.json()) as {
-          tag_name?: string;
-          zipball_url?: string;
-          html_url?: string;
-          body?: string;
-          published_at?: string;
-        };
+        const json = jsonBody ?? {};
         const tagName = (json.tag_name ?? '').trim();
         const latestVersion = normalizePobVersion(tagName);
         const zipballUrl = (json.zipball_url ?? '').trim();
@@ -697,12 +711,28 @@ export class PobRuntimeUpdater {
       });
       const smoke = await this.engine.runIsolatedSmokeProbe(stagingDir, release.version);
       if (!smoke.ok) {
-        throw new ReleaseRejectedError(`Smoke verification failed: ${smoke.reasons.join('; ')}`);
+        const reason = `Smoke verification failed: ${smoke.reasons.join('; ')}`;
+        // Local host/WASM/timeout errors are transient and should not permanently reject a good release.
+        if (smoke.transient) {
+          throw new Error(reason);
+        }
+        throw new ReleaseRejectedError(reason);
       }
 
       await this.swapIntoPlace(stagingDir, finalDir);
 
       const previous = this.localDb.getActivePobRuntimeVersion();
+      if (options.canStartWorker?.() ?? true) {
+        try {
+          await this.engine.ensureStarted(finalDir, release.version);
+        } catch (err) {
+          if (previous) this.localDb.setActivePobRuntimeVersion(previous.version);
+          throw new ReleaseRejectedError(
+            `v${release.version} passed verification but failed to start: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+      }
+
       const record: PobRuntimeVersionRecord = {
         version: release.version,
         tagName: release.tagName,
@@ -719,17 +749,6 @@ export class PobRuntimeUpdater {
       };
       this.localDb.upsertPobRuntimeVersion(record);
       if (smoke.artReport) this.recordArtReport(smoke.artReport);
-
-      if (options.canStartWorker?.() ?? true) {
-        try {
-          await this.engine.ensureStarted(record.installPath, record.version);
-        } catch (err) {
-          if (previous) this.localDb.setActivePobRuntimeVersion(previous.version);
-          throw new ReleaseRejectedError(
-            `v${record.version} passed verification but failed to start: ${err instanceof Error ? err.message : String(err)}`,
-          );
-        }
-      }
       // Prune only after the live worker has moved to the new runtime.
       await this.pruneOldRuntimes(record.version);
 
@@ -932,9 +951,12 @@ export class PobRuntimeUpdater {
     }
     try {
       await this.engine.ensureStarted(target.installPath, target.version);
+      this.clearRejectedRelease(target.version);
       return this.emitStatus({
         updateStatus: 'ready',
         error: undefined,
+        rejectedRelease:
+          this.status?.rejectedRelease?.version === target.version ? undefined : this.status?.rejectedRelease,
         artReport: this.storedArtSummary(target),
         detail: `Switched active PoB runtime to v${target.version}.`,
       });
@@ -958,11 +980,15 @@ export class PobRuntimeUpdater {
     const keep = new Set<string>([activeVersion]);
     if (loaded) keep.add(loaded);
     let nonBundledBackupKept = 0;
+    let bundledBackupKept = 0;
 
     for (const v of all) {
-      if (v.version === activeVersion || v.isBundled) {
+      if (v.version === activeVersion) {
         keep.add(v.version);
-      } else if (v.smokePassed && nonBundledBackupKept < 1) {
+      } else if (v.isBundled && bundledBackupKept < 1) {
+        keep.add(v.version);
+        bundledBackupKept++;
+      } else if (!v.isBundled && v.smokePassed && nonBundledBackupKept < 1) {
         keep.add(v.version);
         nonBundledBackupKept++;
       }

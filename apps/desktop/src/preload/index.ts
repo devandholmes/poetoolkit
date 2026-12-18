@@ -25,6 +25,7 @@ import type {
   PobEquipItemRequest,
   PobExportBuildRequest,
   PobImportBuildRequest,
+  PobSyncToBuildPlannerRequest,
   PobUpdatePassivesRequest,
   PoeToolkitDesktopApi,
   StashAccountDetectedPayload,
@@ -155,6 +156,15 @@ const api: PoeToolkitDesktopApi = {
   }) => ipcRenderer.invoke('pob:evaluateNodeDelta', params),
   pobGetTreeGraph: (treeVersion?: string) => ipcRenderer.invoke('pob:getTreeGraph', treeVersion),
   pobGetArtReport: (treeVersion?: string) => ipcRenderer.invoke('pob:getArtReport', treeVersion),
+  pobImportInGameBuildFile: () => ipcRenderer.invoke('pob:importInGameBuildFile'),
+  pobExportInGameBuildFile: (params: { buildId: string; specIndex?: number; snapshotId?: string }) =>
+    ipcRenderer.invoke('pob:exportInGameBuildFile', params),
+  pobSyncToBuildPlanner: (params: PobSyncToBuildPlannerRequest) =>
+    ipcRenderer.invoke('pob:syncToBuildPlanner', params),
+  pobGetBuildPlannerDir: () => ipcRenderer.invoke('pob:getBuildPlannerDir'),
+  pobPickBuildPlannerDir: () => ipcRenderer.invoke('pob:pickBuildPlannerDir'),
+  pobOpenBuildPlannerDir: () => ipcRenderer.invoke('pob:openBuildPlannerDir'),
+  pobResetTrackedCharacter: () => ipcRenderer.invoke('pob:resetTrackedCharacter'),
 
   onOverlayStatus: (cb: (status: OverlayStatus) => void) => {
     const listener = (_ev: Electron.IpcRendererEvent, status: OverlayStatus) => cb(status);

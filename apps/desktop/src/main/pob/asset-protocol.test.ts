@@ -38,24 +38,27 @@ const handler = () =>
   createPobAssetHandler({ listRuntimes: () => [runtime], isEnabled: () => enabled });
 
 describe('pob-asset protocol', () => {
-  it('serves tree WebP sheets of an installed runtime with immutable caching', async () => {
-    expect(pobAssetUrl('0.26.0', '1_0', 'skills.webp')).toBe('pob-asset://0.26.0/1_0/skills.webp');
+  it('serves tree WebP sheets of an installed runtime via fixed host without IPv4 canonicalization', async () => {
+    expect(pobAssetUrl('0.26.0', '1_0', 'skills.webp')).toBe('pob-asset://runtime/0.26.0/1_0/skills.webp');
     const res = await handler()(new Request(pobAssetUrl('0.26.0', '1_0', 'skills.webp')));
     expect(res.status).toBe(200);
     expect(res.headers.get('content-type')).toBe('image/webp');
-    expect(res.headers.get('cache-control')).toContain('immutable');
+    expect(res.headers.get('cache-control')).toContain('max-age=');
+    expect(res.headers.get('access-control-allow-origin')).toBeNull();
     expect(Buffer.from(await res.arrayBuffer()).toString('latin1')).toBe('RIFF....WEBPVP8 ');
   });
 
-  it('refuses anything but <treeVersion>/<sheet>.webp inside the runtime TreeData folder', async () => {
+  it('refuses anything but runtime/<runtimeVersion>/<treeVersion>/<sheet>.webp inside TreeData', async () => {
     const h = handler();
     const status = async (url: string) => (await h(new Request(url))).status;
-    expect(await status('pob-asset://0.26.0/1_0/tree.lua')).toBe(400);
-    expect(await status('pob-asset://0.26.0/../secret.webp')).toBe(400);
-    expect(await status('pob-asset://0.26.0/1_0/%2E%2E%2Fsecret.webp')).toBe(400);
-    expect(await status('pob-asset://0.26.0/latest/skills.webp')).toBe(400);
-    expect(await status('pob-asset://0.26.0/1_0/missing.webp')).toBe(404);
-    expect(await status('pob-asset://9.9.9/1_0/skills.webp')).toBe(404);
+    expect(await status('pob-asset://0.26.0/1_0/skills.webp')).toBe(400);
+    expect(await status('pob-asset://runtime/0.26.0/1_0/tree.lua')).toBe(400);
+    expect(await status('pob-asset://runtime/0.26.0/../secret.webp')).toBe(400);
+    expect(await status('pob-asset://runtime/0.26.0/1_0/%2E%2E%2Fsecret.webp')).toBe(400);
+    expect(await status('pob-asset://runtime/0.26.0/1_0/%ZZ.webp')).toBe(400);
+    expect(await status('pob-asset://runtime/0.26.0/latest/skills.webp')).toBe(400);
+    expect(await status('pob-asset://runtime/0.26.0/1_0/missing.webp')).toBe(404);
+    expect(await status('pob-asset://runtime/9.9.9/1_0/skills.webp')).toBe(404);
   });
 
   it('serves nothing while the plugin is disabled', async () => {

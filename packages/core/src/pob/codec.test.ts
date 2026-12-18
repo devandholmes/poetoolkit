@@ -220,12 +220,76 @@ Crimson Jewel
     expect(doc.passthroughXml[0]).toContain('<Calcs>');
 
     const reserialized = serializePobXml(doc);
+    expect(reserialized).toContain('<WeaponSet1 nodes="301,302"/>');
+    expect(reserialized).toContain('<WeaponSet2 nodes="401"/>');
     const reparsed = parsePobXml(reserialized, { id: 'b1', nowMs: 5000 });
     expect(reparsed.treeSpecs[0].plannedNodes).toEqual([102, 103]);
     expect(reparsed.treeSpecs[0].weaponSet1Nodes).toEqual([301, 302]);
+    expect(reparsed.treeSpecs[0].weaponSet2Nodes).toEqual([401]);
     expect(reparsed.treeSpecs[0].attributeChoices).toEqual({ '100': 'dex', '101': 'int' });
     expect(reparsed.passthroughXml[0]).toContain('<Calcs>');
     expect(reparsed.notes).toBe('Swap ring for Pinnacle bosses.');
+  });
+
+  it('preserves multi-SkillSet stages, active Flask slots, Skill source, WeaponSet1/2, and runs parseXmlTree in linear time', () => {
+    const multiStageXml = `<PathOfBuilding2>
+      <Build level="75" className="Warrior" ascendClassName="Titan" mainSocketGroup="1"/>
+      <Tree activeSpec="2">
+        <Spec title="Act 1" treeVersion="1_0" classId="4" ascendClassId="0" nodes="1,2"/>
+        <Spec title="Endgame" treeVersion="1_0" classId="4" ascendClassId="1" secondaryAscendClassId="0" masteryEffects="{10,20}" nodes="1,2,3">
+          <WeaponSet1 nodes="11,12"/>
+          <WeaponSet2 nodes="21"/>
+        </Spec>
+      </Tree>
+      <Items activeItemSet="1">
+        <Item id="1">Rarity: Magic\nUltimate Life Flask</Item>
+        <ItemSet id="1" title="Endgame">
+          <Slot name="Flask 1" itemId="1" active="true"/>
+        </ItemSet>
+      </Items>
+      <Skills activeSkillSet="2">
+        <SkillSet id="1" title="Act 1">
+          <Skill enabled="true" mainActiveSkill="1">
+            <Gem nameSpec="Rolling Slam" level="4" quality="0" enabled="true" count="1"/>
+          </Skill>
+        </SkillSet>
+        <SkillSet id="2" title="Endgame">
+          <Skill label="Boss" slot="Weapon 1" source="Item:1:Earthquake" enabled="true" mainActiveSkill="1">
+            <Gem nameSpec="Earthquake" level="20" quality="20" enabled="true" count="1"/>
+          </Skill>
+        </SkillSet>
+      </Skills>
+      <Config activeConfigSet="1">
+        <ConfigSet id="1"><Input name="enemyLevel" number="80"/></ConfigSet>
+      </Config>
+    </PathOfBuilding2>`;
+
+    const doc = parsePobXml(multiStageXml, { id: 'ms-1', nowMs: 100 });
+    expect(doc.activeSpecIndex).toBe(1);
+    expect(doc.treeSpecs[1].weaponSet1Nodes).toEqual([11, 12]);
+    expect(doc.treeSpecs[1].weaponSet2Nodes).toEqual([21]);
+    expect(doc.treeSpecs[1].masteryEffects).toBe('{10,20}');
+    expect(doc.treeSpecs[1].secondaryAscendClassId).toBe(0);
+    expect(doc.itemSets[0].activeSlots).toEqual({ 'Flask 1': true });
+    expect(doc.activeSkillSetId).toBe(2);
+    expect(doc.skillSets).toHaveLength(2);
+    expect(doc.skillSets?.[0].title).toBe('Act 1');
+    expect(doc.skillSets?.[0].skillGroups[0].gems[0].nameSpec).toBe('Rolling Slam');
+    expect(doc.skillGroups[0].source).toBe('Item:1:Earthquake');
+
+    // Clearing enemyLevel removes it from serialized XML even if still present in entries
+    doc.config.enemyLevel = undefined;
+    const xml = serializePobXml(doc);
+    expect(xml).toContain('active="true"');
+    expect(xml).toContain('source="Item:1:Earthquake"');
+    expect(xml).toContain('<SkillSet id="1" title="Act 1">');
+    expect(xml).toContain('<SkillSet id="2" title="Endgame">');
+    expect(xml).not.toContain('name="enemyLevel"');
+
+    // Adversarial unclosed tag with huge whitespace must fail fast (linear time, no ReDoS)
+    const start = Date.now();
+    expect(() => parsePobXml(`<PathOfBuilding2><Build ${' '.repeat(50_000)}`)).not.toThrow();
+    expect(Date.now() - start).toBeLessThan(200);
   });
 
   it('handles minimal XML, legacy <PathOfBuilding>, fallback top-level slots, and invalid roots', () => {

@@ -44,9 +44,30 @@ export function useTreeArtwork(graph: PobTreeGraph, ascendancyName?: string): Tr
 
   useEffect(() => {
     let cancelled = false;
-    // Drop images of another runtime/tree; keep already-decoded sheets of this one.
-    setLoaded((prev) => (prev.key === sourceKey ? prev : { key: sourceKey, images: new Map() }));
+    const needed = new Set(sheets);
+    // Drop images of another runtime/tree, and evict portrait sheets no longer needed.
+    setLoaded((prev) => {
+      if (prev.key !== sourceKey) {
+        return { key: sourceKey, images: new Map() };
+      }
+      let pruned = false;
+      for (const sheet of prev.images.keys()) {
+        if (!needed.has(sheet)) {
+          pruned = true;
+          break;
+        }
+      }
+      if (!pruned) return prev;
+      const next = new Map<string, HTMLImageElement>();
+      for (const [k, v] of prev.images) {
+        if (needed.has(k)) next.set(k, v);
+      }
+      return { key: sourceKey, images: next };
+    });
+
+    const alreadyLoaded = loaded.key === sourceKey ? loaded.images : new Map<string, HTMLImageElement>();
     for (const sheet of sheets) {
+      if (alreadyLoaded.has(sheet)) continue;
       const img = new Image();
       img.decoding = 'async';
       img.src = pobAssetUrl(graph.runtimeVersion, graph.version, sheet);
@@ -68,15 +89,16 @@ export function useTreeArtwork(graph: PobTreeGraph, ascendancyName?: string): Tr
     return () => {
       cancelled = true;
     };
+    // `loaded` is read only to avoid re-decoding already-cached sheets on ascendancy switches.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [graph.runtimeVersion, graph.version, sheets, sourceKey]);
-
-  // Icons and frames only; the portrait sheet may still be loading without blocking `ready`.
-  const baseSheets = useMemo(() => selectPobTreeArtSheets(graph), [graph]);
 
   return useMemo<TreeArtwork>(() => {
     const images = loaded.key === sourceKey ? loaded.images : new Map<string, HTMLImageElement>();
     return {
-      ready: baseSheets.length > 0 && baseSheets.every((s) => images.has(s)),
+      // Allow per-node sprite rendering as sheets arrive so a single missing sheet never disables
+      // artwork across the entire tree.
+      ready: images.size > 0,
       sprite: (key) => {
         if (!key) return null;
         const ref = index.get(key);
@@ -84,5 +106,5 @@ export function useTreeArtwork(graph: PobTreeGraph, ascendancyName?: string): Tr
         return ref && image ? { image, ref } : null;
       },
     };
-  }, [baseSheets, index, loaded, sourceKey]);
+  }, [index, loaded, sourceKey]);
 }

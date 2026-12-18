@@ -67,6 +67,30 @@ export class FuturePlatformPaths implements IPlatformPaths {
   getGameConfigPath(): string {
     return path.join(this.getLootFilterDirectory(), 'poe2_production_Config.ini');
   }
+
+  getBuildPlannerDirectory(): string {
+    const home = os.homedir();
+    if (this.platform === 'linux') {
+      return path.join(
+        home,
+        '.local',
+        'share',
+        'Steam',
+        'steamapps',
+        'compatdata',
+        '2315204395',
+        'pfx',
+        'drive_c',
+        'users',
+        'steamuser',
+        'Documents',
+        'My Games',
+        'Path of Exile 2',
+        'BuildPlanner',
+      );
+    }
+    return path.join(this.getLootFilterDirectory(), 'BuildPlanner');
+  }
 }
 
 /**
@@ -174,6 +198,8 @@ export class BasicGlobalShortcutInputAdapter implements IInputHookAdapter {
     if (mode === 'chat-command') {
       const check = validateSingleActionChatCommand(text);
       if (!check.allowed) return { ok: false, error: check.reason };
+    } else if (/[\r\n\0]/.test(text) || text.length > 256) {
+      return { ok: false, error: 'Search paste text must be a single line of at most 256 characters.' };
     }
     clipboard.writeText(text);
     return { ok: true };

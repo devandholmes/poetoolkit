@@ -36,6 +36,13 @@ Schema: {js:obj}`WikiLookupPluginConfigSchema`.
 ```{tsapi-schema} WikiLookupPluginConfigSchema
 ```
 
+### `pob` — Path of Building (PoE 2)
+
+Schema: {js:obj}`PobPluginConfigSchema`.
+
+```{tsapi-schema} PobPluginConfigSchema
+```
+
 ### Persisted plugin entry
 
 The shape of each `AppSettings.plugins[<id>]` entry ({js:obj}`PluginPersistedState`).

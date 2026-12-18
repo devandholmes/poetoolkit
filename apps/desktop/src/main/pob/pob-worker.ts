@@ -26,6 +26,7 @@ import {
   type PobCalculationSummary,
   type PobItemSlotComparison,
   type PobNodeDeltaResult,
+  type PobPlannerCatalog,
   type PobTreeGraph,
 } from '@poetoolkit/core';
 import {
@@ -48,6 +49,7 @@ export type PobWorkerRequest =
     }
   | { id: number; type: 'calculateBuild'; xml: string }
   | { id: number; type: 'getTreeGraph'; treeVersion?: string }
+  | { id: number; type: 'getPlannerCatalog' }
   | {
       id: number;
       type: 'evaluateItemDelta';
@@ -178,57 +180,66 @@ async function initRuntime(
     wasmSource: wasmBytes,
   });
 
-  vm.setGlobal('__host_debug', Boolean(debug));
-  vm.registerFunction('__host_readFile', (relPath: string) => {
-    const full = resolveSafeFile(activeRuntimeDir, relPath);
-    if (!full) return null;
-    return fs.readFileSync(full, 'utf8');
-  });
+  try {
+    vm.setGlobal('__host_debug', Boolean(debug));
+    vm.registerFunction('__host_readFile', (relPath: string) => {
+      const full = resolveSafeFile(activeRuntimeDir, relPath);
+      if (!full) return null;
+      return fs.readFileSync(full, 'utf8');
+    });
 
-  vm.registerFunction('__host_readLua', (relPath: string) => {
-    const full = resolveSafeFile(activeRuntimeDir, relPath);
-    if (!full) return null;
-    const cached = luaSourceCache.get(full);
-    if (cached !== undefined) return cached;
-    const transpiled = transpilePobLua(fs.readFileSync(full, 'utf8'));
-    luaSourceCache.set(full, transpiled);
-    return transpiled;
-  });
+    vm.registerFunction('__host_readLua', (relPath: string) => {
+      const full = resolveSafeFile(activeRuntimeDir, relPath);
+      if (!full) return null;
+      const cached = luaSourceCache.get(full);
+      if (cached !== undefined) return cached;
+      const transpiled = transpilePobLua(fs.readFileSync(full, 'utf8'));
+      luaSourceCache.set(full, transpiled);
+      return transpiled;
+    });
 
-  vm.registerFunction('__host_listGlob', (pattern: string) => {
-    return listSafeGlob(activeRuntimeDir, pattern);
-  });
+    vm.registerFunction('__host_listGlob', (pattern: string) => {
+      return listSafeGlob(activeRuntimeDir, pattern);
+    });
 
-  vm.registerFunction('__host_deflateB64', (b64: string) => {
-    return zlib.deflateSync(Buffer.from(String(b64 || ''), 'base64')).toString('base64');
-  });
+    vm.registerFunction('__host_deflateB64', (b64: string) => {
+      return zlib.deflateSync(Buffer.from(String(b64 || ''), 'base64')).toString('base64');
+    });
 
-  vm.registerFunction('__host_inflateB64', (b64: string) => {
-    // Cap output: Lua can be handed attacker-controlled share codes (decompression bombs).
-    return zlib
-      .inflateSync(Buffer.from(String(b64 || ''), 'base64'), { maxOutputLength: POB_XML_MAX_BYTES })
-      .toString('base64');
-  });
+    vm.registerFunction('__host_inflateB64', (b64: string) => {
+      // Cap output: Lua can be handed attacker-controlled share codes (decompression bombs).
+      return zlib
+        .inflateSync(Buffer.from(String(b64 || ''), 'base64'), { maxOutputLength: POB_XML_MAX_BYTES })
+        .toString('base64');
+    });
 
-  vm.registerFunction('__host_log', (msg: string) => {
-    if (debug) {
-      // eslint-disable-next-line no-console
-      console.log('[POB-LUA]', msg);
+    vm.registerFunction('__host_log', (msg: string) => {
+      if (debug) {
+        // eslint-disable-next-line no-console
+        console.log('[POB-LUA]', msg);
+      }
+    });
+
+    vm.doString(POB_LUA_COMPAT_PRELUDE);
+    vm.doString(POB_LUA_BRIDGE_SCRIPT);
+
+    const bootJson = vm.call('__poetoolkit_boot') as string;
+    const parsed = JSON.parse(bootJson) as { version: string; treeVersion: string };
+    engine = vm;
+
+    return {
+      version: runtimeVersion || parsed.version,
+      treeVersion: parsed.treeVersion,
+      bootMs: Date.now() - t0,
+    };
+  } catch (err) {
+    try {
+      vm.close();
+    } catch {
+      // ignore close errors
     }
-  });
-
-  vm.doString(POB_LUA_COMPAT_PRELUDE);
-  vm.doString(POB_LUA_BRIDGE_SCRIPT);
-
-  const bootJson = vm.call('__poetoolkit_boot') as string;
-  const parsed = JSON.parse(bootJson) as { version: string; treeVersion: string };
-  engine = vm;
-
-  return {
-    version: runtimeVersion || parsed.version,
-    treeVersion: parsed.treeVersion,
-    bootMs: Date.now() - t0,
-  };
+    throw err;
+  }
 }
 
 /** Lists the WebP artwork sheets present in `<runtime>/src/TreeData/<treeVersion>/`. */
@@ -250,7 +261,7 @@ function requireEngine(): LuaEngine {
   return engine;
 }
 
-function calculateBuildXml(xml: string): PobCalculationSummary {
+function calculateBuildXml(xml: string, updateCache = true): PobCalculationSummary {
   if (lastCalcXml === xml && lastCalcSummary) {
     return { ...lastCalcSummary, calculatedAtMs: Date.now() };
   }
@@ -258,8 +269,10 @@ function calculateBuildXml(xml: string): PobCalculationSummary {
   const jsonText = vm.call('__poetoolkit_calculate', xml, activeRuntimeVersion) as string;
   const summary = JSON.parse(jsonText) as PobCalculationSummary;
   summary.calculatedAtMs = Date.now();
-  lastCalcXml = xml;
-  lastCalcSummary = summary;
+  if (updateCache) {
+    lastCalcXml = xml;
+    lastCalcSummary = summary;
+  }
   return summary;
 }
 
@@ -267,6 +280,12 @@ function exportTreeGraph(treeVersion?: string): PobTreeGraph {
   const vm = requireEngine();
   const jsonText = vm.call('__poetoolkit_export_tree', treeVersion ?? '', activeRuntimeVersion) as string;
   return JSON.parse(jsonText) as PobTreeGraph;
+}
+
+function exportPlannerCatalog(): PobPlannerCatalog {
+  const vm = requireEngine();
+  const jsonText = vm.call('__poetoolkit_export_planner_catalog', activeRuntimeVersion) as string;
+  return JSON.parse(jsonText) as PobPlannerCatalog;
 }
 
 function evaluateItemDelta(
@@ -295,7 +314,8 @@ function evaluateItemDelta(
       itemClass: meta.itemClass,
     });
     const modifiedXml = serializePobXml(modified);
-    const after = calculateBuildXml(modifiedXml);
+    // Keep the baseline build cached across slot/hover probes to avoid 2x recalcs.
+    const after = calculateBuildXml(modifiedXml, false);
     comparisons.push({
       slot,
       replacedItemName: prevItem ? prevItem.name : null,
@@ -341,7 +361,7 @@ function evaluateNodeDelta(
     idx === specIdx ? { ...s, nodes: [...nodeSet] } : s,
   );
   const modifiedXml = serializePobXml({ ...baseDoc, treeSpecs: nextSpecs });
-  const after = calculateBuildXml(modifiedXml);
+  const after = calculateBuildXml(modifiedXml, false);
 
   return {
     nodeId,
@@ -362,6 +382,8 @@ async function handleRequest(req: PobWorkerRequest): Promise<unknown> {
       return calculateBuildXml(req.xml);
     case 'getTreeGraph':
       return exportTreeGraph(req.treeVersion);
+    case 'getPlannerCatalog':
+      return exportPlannerCatalog();
     case 'evaluateItemDelta':
       return evaluateItemDelta(req.buildXml, req.pobItemText, req.candidateSlots, {
         itemName: req.itemName,

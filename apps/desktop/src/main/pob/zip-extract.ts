@@ -166,12 +166,17 @@ async function readCentralDirectory(
   if (totalEntries > limits.maxEntries) {
     throw new Error(`PoB ZIP archive has too many entries (${totalEntries}).`);
   }
+  const MAX_CENTRAL_DIR_BYTES = 16 * 1024 * 1024;
+  if (cdSize > MAX_CENTRAL_DIR_BYTES) {
+    throw new Error(`PoB ZIP central directory is too large (${cdSize} bytes).`);
+  }
   if (cdOffset + cdSize > reader.size) {
     throw new Error('Invalid PoB ZIP archive: central directory lies outside the file.');
   }
   const cd = await reader.read(cdOffset, cdSize);
 
   const entries: CentralEntry[] = [];
+  const seenLowerPaths = new Set<string>();
   let commitSha: string | undefined;
   let cursor = 0;
   for (let idx = 0; idx < totalEntries; idx++) {
@@ -218,6 +223,15 @@ async function readCentralDirectory(
     if (uncompressedSize > limits.maxEntryBytes) {
       throw new Error(`ZIP entry "${rawName}" is too large (${uncompressedSize} bytes).`);
     }
+    const maxCompressedBytes = Math.min(limits.maxTotalBytes, limits.maxEntryBytes * 2 + 1024);
+    if (compressedSize > maxCompressedBytes) {
+      throw new Error(`ZIP entry "${rawName}" compressed payload is too large (${compressedSize} bytes).`);
+    }
+    const lowerRel = relPath.toLowerCase();
+    if (seenLowerPaths.has(lowerRel)) {
+      throw new Error(`Duplicate or case-colliding ZIP entry "${relPath}" blocked.`);
+    }
+    seenLowerPaths.add(lowerRel);
     entries.push({ rawName, relPath, method, crc32, compressedSize, uncompressedSize, localHeaderOffset });
   }
   return { entries, commitSha };
@@ -298,17 +312,28 @@ async function extractFromReader(
         `Upstream manifest.xml version "${manifest.version ?? 'none'}" does not match release "${options.requireManifestVersion}".`,
       );
     }
+    if (manifest.files.length === 0) {
+      throw new Error('Upstream manifest.xml lists no verifiable files.');
+    }
   }
-  const expectedSha1 = new Map((manifest?.files ?? []).map((f) => [f.relPath, f.sha1]));
+  const expectedSha1 = new Map((manifest?.files ?? []).map((f) => [f.relPath.toLowerCase(), f.sha1]));
+  const strictManifest = Boolean(manifest && options.requireManifestVersion !== undefined);
 
   const fileHashes: Array<{ relPath: string; sha256: string }> = [];
   const treeAcc = { tree: new Set<string>(), latest: null as string | null };
   const mismatched: string[] = [];
-  const extracted = new Set<string>();
+  const extractedLower = new Set<string>();
   let verified = 0;
   let totalBytes = 0;
 
   for (const entry of entries) {
+    const lowerRel = entry.relPath.toLowerCase();
+    const expected = expectedSha1.get(lowerRel);
+    // When enforcing an upstream manifest.xml, only write files covered by the manifest (plus
+    // manifest.xml / metadata.json) so unlisted tampered files can never be planted on disk.
+    if (strictManifest && !expected && lowerRel !== 'manifest.xml' && lowerRel !== 'metadata.json') {
+      continue;
+    }
     const targetPath = path.resolve(resolvedRoot, entry.relPath);
     if (!targetPath.startsWith(`${resolvedRoot}${path.sep}`)) {
       throw new Error(`Blocked path traversal outside runtime directory: "${entry.relPath}".`);
@@ -318,25 +343,26 @@ async function extractFromReader(
     if (totalBytes > limits.maxTotalBytes) {
       throw new Error(`PoB ZIP archive exceeds ${limits.maxTotalBytes} extracted bytes.`);
     }
-    const expected = expectedSha1.get(entry.relPath);
     if (expected) {
       if (matchesUpstreamSha1(content, expected)) verified++;
       else mismatched.push(entry.relPath);
     }
     await fs.promises.mkdir(path.dirname(targetPath), { recursive: true });
     await fs.promises.writeFile(targetPath, content);
-    extracted.add(entry.relPath);
-    fileHashes.push({
-      relPath: entry.relPath,
-      sha256: crypto.createHash('sha256').update(content).digest('hex'),
-    });
+    extractedLower.add(lowerRel);
+    if (lowerRel !== 'metadata.json') {
+      fileHashes.push({
+        relPath: entry.relPath,
+        sha256: crypto.createHash('sha256').update(content).digest('hex'),
+      });
+    }
     parseTreeVersions(entry.relPath, content, treeAcc);
   }
 
   let manifestCheck: PobManifestVerification | undefined;
   if (manifest) {
     const missingFiles = manifest.files
-      .filter((f) => isAllowedPobRuntimePath(f.relPath) && !extracted.has(f.relPath))
+      .filter((f) => isAllowedPobRuntimePath(f.relPath) && !extractedLower.has(f.relPath.toLowerCase()))
       .map((f) => f.relPath);
     manifestCheck = {
       manifestVersion: manifest.version,
@@ -344,7 +370,10 @@ async function extractFromReader(
       missingFiles,
       mismatchedFiles: mismatched,
     };
-    if (options.requireManifestVersion !== undefined && (missingFiles.length > 0 || mismatched.length > 0)) {
+    if (
+      options.requireManifestVersion !== undefined &&
+      (verified === 0 || missingFiles.length > 0 || mismatched.length > 0)
+    ) {
       const sample = [...mismatched.map((f) => `mismatch ${f}`), ...missingFiles.map((f) => `missing ${f}`)]
         .slice(0, 5)
         .join(', ');
@@ -354,7 +383,8 @@ async function extractFromReader(
     }
   }
 
-  fileHashes.sort((a, b) => a.relPath.localeCompare(b.relPath));
+  // Deterministic code-point order (localeCompare varies by OS locale and breaks lock hashes).
+  fileHashes.sort((a, b) => (a.relPath < b.relPath ? -1 : a.relPath > b.relPath ? 1 : 0));
   const manifestHasher = crypto.createHash('sha256');
   for (const f of fileHashes) {
     manifestHasher.update(`${f.relPath}:${f.sha256}\n`);

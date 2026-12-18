@@ -9,8 +9,9 @@ import { parsePoE2Item } from '../item-parser/parser.js';
 import type { ParsedItem } from '../types/item.js';
 import type { PobBuildDocument, PobBuildItem } from './types.js';
 
-const ADVANCED_HEADER_LINE_RE = /^\{\s*(?:Prefix|Suffix|Implicit|Enchant|Rune|Corrupted Implicit|Master Crafted)?\s*Modifier\b.*\}$/i;
-const INLINE_ROLL_RANGE_RE = /([+-]?\d+(?:\.\d+)?)\(\d+(?:\.\d+)?-\d+(?:\.\d+)?\)/g;
+const ADVANCED_HEADER_LINE_RE =
+  /^\{\s*(?:Prefix|Suffix|Implicit|Enchant|Rune|Corrupted Implicit|Master Crafted|Fractured|Desecrated)?\s*Modifier\b.*\}$/i;
+const INLINE_ROLL_RANGE_RE = /([+-]?\d+(?:\.\d+)?)\([+-]?\d+(?:\.\d+)?-[+-]?\d+(?:\.\d+)?\)/g;
 const AUGMENTED_PAREN_RE = /\s*\(augmented\)/gi;
 const REMINDER_LINE_RE = /^\([^)]+\)$/;
 
@@ -58,11 +59,11 @@ const SLOT_PATTERNS: Array<{ match: RegExp; slots: string[] }> = [
   { match: /\bflasks?\b/i, slots: ['Flask 1', 'Flask 2'] },
   { match: /\b(?:shields?|quivers?|foci|focus|bucklers?)\b/i, slots: ['Weapon 2', 'Weapon 2 Swap'] },
   {
-    match: /\b(?:bows?|crossbows?|quarterstaves|staves|two\s*hand|spears?|flails?)\b/i,
+    match: /\b(?:bows?|crossbows?|quarterstaves|staves|two\s*hand)\b/i,
     slots: ['Weapon 1', 'Weapon 1 Swap'],
   },
   {
-    match: /\b(?:wands?|sceptres?|one\s*hand|daggers?|claws?|maces?|swords?|axes?|talismans?)\b/i,
+    match: /\b(?:wands?|sceptres?|one\s*hand|daggers?|claws?|maces?|swords?|axes?|spears?|flails?|talismans?)\b/i,
     slots: ['Weapon 1', 'Weapon 2'],
   },
 ];

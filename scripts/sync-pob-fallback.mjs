@@ -70,7 +70,9 @@ export function* iterateZipEntries(zipBuffer) {
       throw new Error(`Invalid ZIP central directory entry at offset ${cursor}.`);
     }
     const method = zipBuffer.readUInt16LE(cursor + 10);
+    const expectedCrc = zipBuffer.readUInt32LE(cursor + 16);
     const compressedSize = zipBuffer.readUInt32LE(cursor + 20);
+    const uncompressedSize = zipBuffer.readUInt32LE(cursor + 24);
     const nameLen = zipBuffer.readUInt16LE(cursor + 28);
     const extraLen = zipBuffer.readUInt16LE(cursor + 30);
     const commentLen = zipBuffer.readUInt16LE(cursor + 32);
@@ -92,9 +94,17 @@ export function* iterateZipEntries(zipBuffer) {
     yield {
       name: rawName,
       readContent() {
-        if (method === 0) return Buffer.from(compressedSlice);
-        if (method === 8) return zlib.inflateRawSync(compressedSlice);
-        throw new Error(`Unsupported ZIP compression method ${method} for "${rawName}".`);
+        let out;
+        if (method === 0) out = Buffer.from(compressedSlice);
+        else if (method === 8) out = zlib.inflateRawSync(compressedSlice);
+        else throw new Error(`Unsupported ZIP compression method ${method} for "${rawName}".`);
+        if (out.length !== uncompressedSize) {
+          throw new Error(`ZIP entry "${rawName}" size mismatch (${out.length} != ${uncompressedSize}).`);
+        }
+        if (crc32(out) !== expectedCrc) {
+          throw new Error(`ZIP entry "${rawName}" failed CRC-32 verification.`);
+        }
+        return out;
       },
     };
   }
@@ -249,19 +259,39 @@ function snapshotMatchesLock(zipPath, metaPath, lock) {
   );
 }
 
+function githubHeaders(extra = {}) {
+  const token = (process.env.GITHUB_TOKEN || process.env.GH_TOKEN || '').trim();
+  return {
+    'User-Agent': USER_AGENT,
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...extra,
+  };
+}
+
+async function fetchWithTimeout(url, init, timeoutMs) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** Downloads an upstream release (or the latest when `tag` is null) and packs the runtime file set. */
-async function buildSnapshot(tag, isAllowedPobRuntimePath) {
+async function buildSnapshot(tag, isAllowedPobRuntimePath, existingLock = null) {
   const releaseUrl = tag
     ? `https://api.github.com/repos/${UPSTREAM_REPO}/releases/tags/${encodeURIComponent(tag)}`
     : `https://api.github.com/repos/${UPSTREAM_REPO}/releases/latest`;
 
   console.log(`[pob-sync] Fetching release metadata: ${releaseUrl}`);
-  const metaRes = await fetch(releaseUrl, {
-    headers: {
-      Accept: 'application/vnd.github+json',
-      'User-Agent': USER_AGENT,
+  const metaRes = await fetchWithTimeout(
+    releaseUrl,
+    {
+      headers: githubHeaders({ Accept: 'application/vnd.github+json' }),
     },
-  });
+    30_000,
+  );
   if (!metaRes.ok) {
     throw new Error(`GitHub API error HTTP ${metaRes.status}: ${await metaRes.text()}`);
   }
@@ -272,12 +302,19 @@ async function buildSnapshot(tag, isAllowedPobRuntimePath) {
   if (!tagName || !zipUrl || !isAllowedGithubUrl(zipUrl)) {
     throw new Error(`Invalid release metadata for ${UPSTREAM_REPO}: tag="${tagName}" zip="${zipUrl}"`);
   }
+  if (!tag && existingLock && existingLock.tagName === tagName) {
+    return { unchanged: true, tagName };
+  }
 
   console.log(`[pob-sync] Downloading ${UPSTREAM_REPO} ${tagName}...`);
-  const zipRes = await fetch(zipUrl, {
-    redirect: 'follow',
-    headers: { 'User-Agent': USER_AGENT },
-  });
+  const zipRes = await fetchWithTimeout(
+    zipUrl,
+    {
+      redirect: 'follow',
+      headers: githubHeaders(),
+    },
+    120_000,
+  );
   if (!zipRes.ok) {
     throw new Error(`Zipball download failed HTTP ${zipRes.status}`);
   }
@@ -309,7 +346,8 @@ async function buildSnapshot(tag, isAllowedPobRuntimePath) {
     if (treeMatch) treeVersionsSet.add(treeMatch[1]);
   }
 
-  entries.sort((a, b) => a.name.localeCompare(b.name));
+  // Deterministic code-point order (localeCompare varies by OS locale and breaks lock hashes).
+  entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   const manifestHasher = crypto.createHash('sha256');
   for (const f of entries) {
     manifestHasher.update(`${f.name}:${sha256(f.data)}\n`);
@@ -374,7 +412,15 @@ async function main() {
     return;
   }
 
-  const snapshot = await buildSnapshot(repin ? requestedTag : lock.tagName, isAllowedPobRuntimePath);
+  const snapshot = await buildSnapshot(
+    repin ? requestedTag : lock.tagName,
+    isAllowedPobRuntimePath,
+    latest && snapshotMatchesLock(outZipPath, outMetaPath, lock) ? lock : null,
+  );
+  if (snapshot.unchanged) {
+    console.log(`[pob-sync] Upstream latest release is already pinned (${snapshot.tagName}); nothing to do.`);
+    return;
+  }
   if (!repin && snapshot.metadata.manifestSha256 !== lock.manifestSha256) {
     throw new Error(
       `Upstream ${lock.tagName} no longer matches ${path.relative(ROOT, lockPath)} ` +

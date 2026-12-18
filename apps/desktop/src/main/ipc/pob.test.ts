@@ -68,6 +68,7 @@ const SAMPLE_GRAPH: PobTreeGraph = {
   nodes: [
     {
       id: 100,
+      stringId: 'ranger_start',
       name: 'Ranger Start',
       kind: 'class-start',
       x: 0,
@@ -81,6 +82,7 @@ const SAMPLE_GRAPH: PobTreeGraph = {
     },
     {
       id: 101,
+      stringId: 'swiftness_notable',
       name: 'Swiftness',
       kind: 'notable',
       x: 50,
@@ -93,7 +95,14 @@ const SAMPLE_GRAPH: PobTreeGraph = {
     },
   ],
   edges: [{ from: 100, to: 101, isOrbitArc: false }],
-  classes: [{ id: 2, name: 'Ranger', startNodeId: 100, ascendancies: [] }],
+  classes: [
+    {
+      id: 2,
+      name: 'Ranger',
+      startNodeId: 100,
+      ascendancies: [{ id: 1, name: 'Deadeye', internalId: 'Ranger1' }],
+    },
+  ],
 };
 
 describe('pob:* IPC handlers + PobService', () => {
@@ -132,6 +141,32 @@ describe('pob:* IPC handlers + PobService', () => {
       }),
       calculateBuild: vi.fn(async () => SAMPLE_SUMMARY),
       getTreeGraph: vi.fn(async () => SAMPLE_GRAPH),
+      getPlannerCatalog: vi.fn(async () => ({
+        runtimeVersion: '0.26.0',
+        gems: [
+          {
+            gemId: 'Metadata/Items/Gems/SkillGemLightningArrow',
+            gameId: 'Metadata/Items/Gems/SkillGemLightningArrow',
+            name: 'Lightning Arrow',
+            isSupport: false,
+            isMeta: false,
+          },
+          {
+            gemId: 'Metadata/Items/Gems/SkillGemCompressedDurationSupport',
+            gameId: 'Metadata/Items/Gems/SupportGemFastForward',
+            name: 'Compressed Duration I',
+            isSupport: true,
+            isMeta: false,
+          },
+        ],
+        uniques: [
+          {
+            name: "Kalandra's Touch",
+            baseType: 'Gold Ring',
+            rawText: "Rarity: Unique\nKalandra's Touch\nGold Ring\nReflects your other Ring",
+          },
+        ],
+      })),
       evaluateItemDelta: vi.fn(async ({ candidateSlots }) => ({
         bestSlot: candidateSlots[0],
         comparisons: candidateSlots.map((slot: string) => ({
@@ -469,8 +504,93 @@ describe('pob:* IPC handlers + PobService', () => {
     t.ctx.services.pob.syncRuntimeWithPluginState();
     expect(fakeEngine.dispose).toHaveBeenCalled();
 
+    // Level-ups while disabled must return undefined and never mutate kv_state
+    expect(
+      t.ctx.services.pob.handleLevelUp({ characterName: 'DisabledChar', className: 'Ranger', level: 10 }),
+    ).toBeUndefined();
+
     await expect(invokeIpc('pob:createBuild', { name: 'Blocked' })).rejects.toThrow(
       /disabled/i,
     );
+  });
+
+  it('imports .build JSON, exports stages atomically to BuildPlanner, and supports snapshot & custom folder sync', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const customPlannerDir = path.join(t.tmpDir, 'MyGames', 'BuildPlanner');
+    await t.ctx.registry.updatePluginConfig('pob', { buildPlannerDirOverride: customPlannerDir });
+
+    const dirInfo = await invokeIpc<{ resolvedDir: string; isCustom: boolean }>('pob:getBuildPlannerDir');
+    expect(dirInfo.isCustom).toBe(true);
+    expect(dirInfo.resolvedDir).toBe(path.resolve(customPlannerDir));
+
+    // Import an in-game .build JSON payload directly through pob:importBuild
+    const inGameJson = JSON.stringify({
+      name: 'Deadeye Starter',
+      ascendancy: 'Ranger1',
+      passives: ['ranger_start', { id: 'swiftness_notable', weapon_set: 1 }],
+      skills: [
+        {
+          id: 'Metadata/Items/Gems/SkillGemLightningArrow',
+          additional_text: 'Level 20, 20% Quality',
+          support_skills: ['Metadata/Items/Gems/SupportGemFastForward'],
+        },
+      ],
+      inventory_slots: [{ inventory_id: 'Ring1', unique_name: "Kalandra's Touch" }],
+    });
+    const imported = await invokeIpc<{ doc: { id: string; name: string; ascendancyName: string; treeSpecs: Array<{ nodes: number[]; weaponSet1Nodes: number[] }> } }>(
+      'pob:importBuild',
+      { mode: 'ingame-json', input: inGameJson },
+    );
+    expect(imported.doc.name).toBe('Deadeye Starter');
+    expect(imported.doc.ascendancyName).toBe('Deadeye');
+    expect(imported.doc.treeSpecs[0].nodes).toEqual(expect.arrayContaining([100, 101]));
+    expect(imported.doc.treeSpecs[0].weaponSet1Nodes).toEqual([101]);
+
+    // Add a second progression stage (spec) and sync ALL stages directly to BuildPlanner
+    const fullRec = t.ctx.services.pob.getBuild(imported.doc.id)!;
+    const twoStageDoc = {
+      ...fullRec.doc,
+      treeSpecs: [
+        { ...fullRec.doc.treeSpecs[0], title: 'Act 1', nodes: [100] },
+        { ...fullRec.doc.treeSpecs[0], title: 'Endgame', nodes: [100, 101] },
+      ],
+      activeSpecIndex: 1,
+    };
+    await invokeIpc('pob:saveBuild', twoStageDoc, { setActive: true, recalculate: false });
+
+    const syncRes = await invokeIpc<{
+      ok: boolean;
+      files: Array<{ filename: string; filePath: string; stageTitle: string }>;
+    }>('pob:syncToBuildPlanner', { buildId: imported.doc.id, allSpecs: true });
+
+    expect(syncRes.ok).toBe(true);
+    expect(syncRes.files.map((f) => f.filename)).toEqual([
+      'Deadeye Starter - Act 1.build',
+      'Deadeye Starter - Endgame.build',
+    ]);
+    for (const f of syncRes.files) {
+      expect(fs.existsSync(f.filePath)).toBe(true);
+      const parsed = JSON.parse(fs.readFileSync(f.filePath, 'utf8')) as { name: string; ascendancy?: string };
+      expect(parsed.ascendancy).toBe('Ranger1');
+    }
+
+    // Export a frozen progression snapshot directly to BuildPlanner as well
+    const snap = await invokeIpc<{ id: string }>('pob:saveSnapshot', imported.doc.id, 'Act 2 Boss');
+    const snapSync = await invokeIpc<{ ok: boolean; files: Array<{ filename: string; filePath: string }> }>(
+      'pob:syncToBuildPlanner',
+      { buildId: imported.doc.id, snapshotId: snap.id },
+    );
+    expect(snapSync.files[0].filename).toBe('Deadeye Starter - Act 2 Boss.build');
+    expect(fs.existsSync(snapSync.files[0].filePath)).toBe(true);
+
+    // Export .build JSON via pob:exportBuild
+    const exportedJson = await invokeIpc<{ format: string; payload: string }>('pob:exportBuild', {
+      buildId: imported.doc.id,
+      format: 'ingame-json',
+      specIndex: 0,
+    });
+    expect(exportedJson.format).toBe('ingame-json');
+    expect(JSON.parse(exportedJson.payload)).toMatchObject({ name: 'Deadeye Starter', ascendancy: 'Ranger1' });
   });
 });

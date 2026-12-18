@@ -121,6 +121,9 @@ export function registerRegexHandlers(ctx: MainContext): void {
   handleIpc(
     'regex:sendToGame',
     async (_ev, regex: string) => {
+      if (typeof regex !== 'string' || /[\r\n\0]/.test(regex) || regex.length > 256) {
+        return { ok: false, error: 'Search text must be a single line of at most 256 characters.' };
+      }
       const status = nativeBridge.overlay.getStatus();
       const focusWaitStart = Date.now();
       if (status.gameAttached) {
@@ -139,8 +142,10 @@ export function registerRegexHandlers(ctx: MainContext): void {
         gameFocusedAfterWait: afterFocus.gameFocused,
         focusWaitMs: Date.now() - focusWaitStart,
       });
+      // Only dispatch synthetic Ctrl+F/Ctrl+V when PoE 2 actually regained focus; otherwise
+      // copy to clipboard without sending keystrokes into an unrelated foreground window.
       return nativeBridge.input.sendSingleActionText(clipboard, regex, 'search-paste', {
-        forceDispatch: status.gameAttached,
+        forceDispatch: afterFocus.gameFocused,
       });
     },
     (regex) => ({ regex }),

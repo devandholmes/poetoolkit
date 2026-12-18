@@ -215,31 +215,64 @@ export function findRefundDependentNodes(
     return [];
   }
 
-  // BFS from all roots through remaining allocated nodes excluding targetNodeId
-  const reachable = new Set<number>();
-  const queue: number[] = [];
+  const targetNode = index.byId.get(targetNodeId);
+  if (!targetNode) return [targetNodeId];
+
+  // Keep main tree and each ascendancy in separate point pools (matching findShortestPathToNode)
+  const pool = targetNode.ascendancyName ?? null;
+  const inPool = (node: PobTreeNode): boolean => (node.ascendancyName ?? null) === pool;
+
+  const poolRoots = new Set<number>();
   for (const r of roots) {
-    if (allocated.has(r) && r !== targetNodeId) {
+    const node = index.byId.get(r);
+    if (node && inPool(node) && allocated.has(r)) {
+      poolRoots.add(r);
+    }
+  }
+  if (pool !== null) {
+    for (const id of allocated) {
+      const node = index.byId.get(id);
+      if (node && node.kind === 'ascendancy-start' && node.ascendancyName === pool) {
+        poolRoots.add(id);
+      }
+    }
+  }
+
+  const computeReachable = (excludeId: number | null): Set<number> => {
+    const reachable = new Set<number>();
+    const queue: number[] = [];
+    for (const r of poolRoots) {
+      if (r === excludeId || !allocated.has(r)) continue;
       reachable.add(r);
       queue.push(r);
     }
-  }
-
-  let head = 0;
-  while (head < queue.length) {
-    const curId = queue[head++];
-    const node = index.byId.get(curId);
-    if (!node) continue;
-    for (const nb of node.neighbors) {
-      if (nb === targetNodeId || !allocated.has(nb) || reachable.has(nb)) continue;
-      reachable.add(nb);
-      queue.push(nb);
+    let head = 0;
+    while (head < queue.length) {
+      const curId = queue[head++];
+      const node = index.byId.get(curId);
+      if (!node) continue;
+      for (const nb of node.neighbors) {
+        if (nb === excludeId || !allocated.has(nb) || reachable.has(nb)) continue;
+        const nbNode = index.byId.get(nb);
+        if (!nbNode || !inPool(nbNode)) continue;
+        reachable.add(nb);
+        queue.push(nb);
+      }
     }
-  }
+    return reachable;
+  };
+
+  // Only refund nodes in the target's pool that were anchored before and become unanchored after
+  // (protects other pools such as ascendancy clusters and disconnected anointed notables).
+  const reachableBefore = computeReachable(null);
+  const reachableAfter = computeReachable(targetNodeId);
 
   const removed: number[] = [targetNodeId];
   for (const id of allocated) {
-    if (id !== targetNodeId && !reachable.has(id)) {
+    if (id === targetNodeId) continue;
+    const node = index.byId.get(id);
+    if (!node || !inPool(node)) continue;
+    if (reachableBefore.has(id) && !reachableAfter.has(id)) {
       removed.push(id);
     }
   }

@@ -96,6 +96,7 @@ export function parseClientLogLine(line: string): GameLogEvent | null {
 export class IncrementalClientLogWatcher implements IGameLogWatcher {
   private watchedPath: string | null = null;
   private lastOffset = 0;
+  private remainder = '';
   private pollTimer: ReturnType<typeof setInterval> | null = null;
   private listeners = new Set<(event: GameLogEvent) => void>();
   private reading = false;
@@ -143,6 +144,7 @@ export class IncrementalClientLogWatcher implements IGameLogWatcher {
     }
     this.watchedPath = null;
     this.lastOffset = 0;
+    this.remainder = '';
   }
 
   getWatchedPath(): string | null {
@@ -170,6 +172,7 @@ export class IncrementalClientLogWatcher implements IGameLogWatcher {
       if (stat.size < this.lastOffset) {
         // Log rotated or truncated
         this.lastOffset = 0;
+        this.remainder = '';
       }
       const delta = stat.size - this.lastOffset;
       if (delta > 0) {
@@ -194,17 +197,31 @@ export class IncrementalClientLogWatcher implements IGameLogWatcher {
     try {
       const buffer = Buffer.alloc(length);
       const { bytesRead } = await handle.read(buffer, 0, length, offset);
-      const chunk = buffer.subarray(0, bytesRead).toString('utf8');
+      const rawChunk = buffer.subarray(0, bytesRead).toString('utf8');
+      const chunk = isBootstrap ? rawChunk : this.remainder + rawChunk;
+      const lines = chunk.split(/\r?\n/);
+      if (!isBootstrap) {
+        // Retain any unterminated trailing fragment for the next incremental poll tick.
+        this.remainder = lines.pop() ?? '';
+        // Cap remainder against pathologically long non-newline bursts.
+        if (this.remainder.length > 64 * 1024) {
+          this.remainder = '';
+        }
+      }
       let latestBootstrapZone: GameLogEvent | null = null;
-      let latestBootstrapLevelUp: GameLogEvent | null = null;
-      for (const line of chunk.split(/\r?\n/)) {
+      // Preserve the latest level-up per character name so a party member's line in the
+      // trailing 128 KB cannot overwrite the player's own level-up before party filtering.
+      const latestBootstrapLevelUpByChar = new Map<string, GameLogEvent>();
+      for (const line of lines) {
         const parsed = parseClientLogLine(line);
         if (!parsed) continue;
         if (isBootstrap) {
           if (parsed.type === 'zone-entered') {
             latestBootstrapZone = parsed;
           } else if (parsed.type === 'level-up') {
-            latestBootstrapLevelUp = parsed;
+            const key = parsed.characterName.toLowerCase();
+            latestBootstrapLevelUpByChar.delete(key);
+            latestBootstrapLevelUpByChar.set(key, parsed);
           }
           continue;
         }
@@ -213,8 +230,8 @@ export class IncrementalClientLogWatcher implements IGameLogWatcher {
       if (latestBootstrapZone) {
         this.emit(latestBootstrapZone);
       }
-      if (latestBootstrapLevelUp) {
-        this.emit(latestBootstrapLevelUp);
+      for (const levelUp of latestBootstrapLevelUpByChar.values()) {
+        this.emit(levelUp);
       }
     } finally {
       await handle.close();

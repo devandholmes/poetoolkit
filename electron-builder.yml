@@ -34,9 +34,7 @@ files:
     to: node_modules/rainsi-lua
     filter:
       - package.json
-      - dist/**/*
       - wasm/lua-5.2.4.wasm
-      - "!**/*.map"
 # extraResources paths resolve from the repository root (not directories.app). The PoB snapshot is
 # generated from resources/pob-fallback.lock.json by scripts/build-release.mjs before packaging.
 extraResources:

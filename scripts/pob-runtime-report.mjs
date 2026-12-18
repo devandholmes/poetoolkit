@@ -56,17 +56,35 @@ function extractZip(zipPath, destDir) {
 function startWorker(workerPath) {
   const worker = new Worker(workerPath, { resourceLimits: { maxOldGenerationSizeMb: 768 } });
   let nextId = 1;
+  const pending = new Set();
+  const failAll = (err) => {
+    for (const reject of pending) reject(err);
+    pending.clear();
+  };
+  worker.on('error', (err) => failAll(err instanceof Error ? err : new Error(String(err))));
+  worker.on('exit', (code) => {
+    if (pending.size > 0) failAll(new Error(`PoB worker exited unexpectedly (code ${code})`));
+  });
   const call = (payload, timeoutMs) =>
     new Promise((resolve, reject) => {
       const id = nextId++;
-      const timer = setTimeout(() => reject(new Error(`${payload.type} timed out after ${timeoutMs} ms`)), timeoutMs);
-      const onMessage = (msg) => {
-        if (msg.id !== id) return;
+      const cleanup = () => {
         clearTimeout(timer);
         worker.off('message', onMessage);
+        pending.delete(onFail);
+      };
+      const onFail = (err) => {
+        cleanup();
+        reject(err);
+      };
+      const timer = setTimeout(() => onFail(new Error(`${payload.type} timed out after ${timeoutMs} ms`)), timeoutMs);
+      const onMessage = (msg) => {
+        if (msg.id !== id) return;
+        cleanup();
         if (msg.ok) resolve(msg.result);
         else reject(new Error(msg.error));
       };
+      pending.add(onFail);
       worker.on('message', onMessage);
       worker.postMessage({ ...payload, id });
     });
@@ -88,8 +106,9 @@ async function main() {
   try {
     const fileCount = extractZip(zipPath, runtimeDir);
     const meta = JSON.parse(fs.readFileSync(path.join(runtimeDir, 'metadata.json'), 'utf8'));
+    const wasmSha256 = '8f2b0f33629721e3e3b0ded04b9a0537be23f3e6b7a34135326bf297c551b92d';
     const t0 = Date.now();
-    await call({ type: 'init', runtimeDir, runtimeVersion: meta.version, wasmPath, debug: false }, 120_000);
+    await call({ type: 'init', runtimeDir, runtimeVersion: meta.version, wasmPath, wasmSha256, debug: false }, 120_000);
     const bootMs = Date.now() - t0;
     const smoke = await call({ type: 'smokeCheck' }, 120_000);
 
