@@ -1,9 +1,10 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { POB_INGAME_BUILD_MAX_BYTES } from '@poetoolkit/core';
 import {
+  deleteInGameBuildFile,
   listInGameBuildFiles,
   readInGameBuildFile,
   resolveBuildPlannerDirectory,
@@ -107,5 +108,46 @@ describe('BuildPlanner cross-platform paths & atomic .build file I/O', () => {
       writeInGameBuildFileAtomic(dir, conflictName, '{"name":"Occupied"}\n'),
     ).rejects.toThrow();
     expect(fs.readdirSync(dir).filter((n) => n.endsWith('.tmp'))).toEqual([]);
+  });
+
+  it('deletes existing .build files cleanly, ignores missing files and directories, and sanitizes paths', async () => {
+    const dir = makeTempDir('bp-delete-');
+    const written = await writeInGameBuildFileAtomic(dir, 'My Endgame Build', '{"name":"My Endgame Build"}\n');
+    expect(fs.existsSync(written.filePath)).toBe(true);
+
+    // Deleting by unsanitized / extensionless name removes the exact .build file
+    expect(await deleteInGameBuildFile(dir, '..\\..\\My Endgame Build')).toBe(true);
+    expect(fs.existsSync(written.filePath)).toBe(false);
+
+    // Deleting an already-absent file or missing folder returns false cleanly
+    expect(await deleteInGameBuildFile(dir, 'My Endgame Build')).toBe(false);
+    expect(await deleteInGameBuildFile(path.join(dir, 'non-existent'), 'Anything')).toBe(false);
+
+    // Refuses to remove a subdirectory named *.build
+    const dirNamedBuild = path.join(dir, 'FolderNotFile.build');
+    fs.mkdirSync(dirNamedBuild);
+    expect(await deleteInGameBuildFile(dir, 'FolderNotFile.build')).toBe(false);
+    expect(fs.existsSync(dirNamedBuild)).toBe(true);
+
+    // Retries transient Windows EBUSY lock on unlink before succeeding
+    const locked = await writeInGameBuildFileAtomic(dir, 'Locked Build', '{"name":"Locked"}\n');
+    const origUnlink = fs.promises.unlink.bind(fs.promises);
+    let attempts = 0;
+    const unlinkSpy = vi.spyOn(fs.promises, 'unlink').mockImplementation(async (p) => {
+      attempts++;
+      if (attempts === 1) {
+        const err = new Error('busy') as NodeJS.ErrnoException;
+        err.code = 'EBUSY';
+        throw err;
+      }
+      return origUnlink(p);
+    });
+    try {
+      expect(await deleteInGameBuildFile(dir, 'Locked Build')).toBe(true);
+      expect(attempts).toBe(2);
+      expect(fs.existsSync(locked.filePath)).toBe(false);
+    } finally {
+      unlinkSpy.mockRestore();
+    }
   });
 });

@@ -1333,35 +1333,42 @@ function __poetoolkit_export_tree(requestedVersion, runtimeVer)
       if not seenEdge[edgeKey] and nodeIndex[nbId] then
         seenEdge[edgeKey] = true
         local rawB = nodeIndex[nbId]
-        local sameGroupOrbit =
-          rawA.g and rawB.g and rawA.g == rawB.g and
-          rawA.o and rawB.o and rawA.o == rawB.o and rawA.o > 0 and
-          tree.groups and tree.groups[rawA.g] and tree.orbitRadii and tree.orbitRadii[rawA.o + 1]
-        if sameGroupOrbit then
-          local grp = tree.groups[rawA.g]
-          local radius = tree.orbitRadii[rawA.o + 1]
-          local angA = math.atan2(rawA.y - grp.y, rawA.x - grp.x)
-          local angB = math.atan2(rawB.y - grp.y, rawB.x - grp.x)
-          local diff = angB - angA
-          while diff > math.pi do diff = diff - 2 * math.pi end
-          while diff < -math.pi do diff = diff + 2 * math.pi end
-          edgesOut[#edgesOut + 1] = {
-            from = a,
-            to = b,
-            isOrbitArc = true,
-            cx = math.floor(grp.x * 10 + 0.5) / 10,
-            cy = math.floor(grp.y * 10 + 0.5) / 10,
-            radius = radius,
-            startAngle = math.floor(angA * 10000 + 0.5) / 10000,
-            endAngle = math.floor(angB * 10000 + 0.5) / 10000,
-            counterclockwise = diff < 0,
-          }
-        else
-          edgesOut[#edgesOut + 1] = {
-            from = a,
-            to = b,
-            isOrbitArc = false,
-          }
+        -- Mirror upstream PassiveTree.lua: never emit visual bridges between the main tree
+        -- center (class-start) and ascendancy islands at the outer edge, or across ascendancies.
+        local ascA = (rawA.ascendancyName and rawA.ascendancyName ~= "") and tostring(rawA.ascendancyName) or ""
+        local ascB = (rawB.ascendancyName and rawB.ascendancyName ~= "") and tostring(rawB.ascendancyName) or ""
+        local crossAscendancy = ascA ~= ascB
+        if not crossAscendancy then
+          local sameGroupOrbit =
+            rawA.g and rawB.g and rawA.g == rawB.g and
+            rawA.o and rawB.o and rawA.o == rawB.o and rawA.o > 0 and
+            tree.groups and tree.groups[rawA.g] and tree.orbitRadii and tree.orbitRadii[rawA.o + 1]
+          if sameGroupOrbit then
+            local grp = tree.groups[rawA.g]
+            local radius = tree.orbitRadii[rawA.o + 1]
+            local angA = math.atan2(rawA.y - grp.y, rawA.x - grp.x)
+            local angB = math.atan2(rawB.y - grp.y, rawB.x - grp.x)
+            local diff = angB - angA
+            while diff > math.pi do diff = diff - 2 * math.pi end
+            while diff < -math.pi do diff = diff + 2 * math.pi end
+            edgesOut[#edgesOut + 1] = {
+              from = a,
+              to = b,
+              isOrbitArc = true,
+              cx = math.floor(grp.x * 10 + 0.5) / 10,
+              cy = math.floor(grp.y * 10 + 0.5) / 10,
+              radius = radius,
+              startAngle = math.floor(angA * 10000 + 0.5) / 10000,
+              endAngle = math.floor(angB * 10000 + 0.5) / 10000,
+              counterclockwise = diff < 0,
+            }
+          else
+            edgesOut[#edgesOut + 1] = {
+              from = a,
+              to = b,
+              isOrbitArc = false,
+            }
+          end
         end
       end
     end

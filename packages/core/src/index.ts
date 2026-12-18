@@ -38,6 +38,7 @@ export * from './pob/types.js';
 export * from './pob/codec.js';
 export * from './pob/ingame-build-codec.js';
 export * from './pob/item-converter.js';
+export * from './pob/migration.js';
 export * from './pob/tree-graph.js';
 export * from './pob/tree-edit.js';
 export * from './pob/runtime-files.js';

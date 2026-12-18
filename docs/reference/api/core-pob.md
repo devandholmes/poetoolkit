@@ -31,6 +31,11 @@ queue utilities, runtime smoke-check validator, and the built-in `pob` plugin de
 ```{tsapi} packages/core/src/pob/item-converter.ts
 ```
 
+## Build migration planner
+
+```{tsapi} packages/core/src/pob/migration.ts
+```
+
 ## Passive tree graph pathing & progression queue
 
 ```{tsapi} packages/core/src/pob/tree-graph.ts

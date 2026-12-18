@@ -165,6 +165,10 @@ const api: PoeToolkitDesktopApi = {
   pobPickBuildPlannerDir: () => ipcRenderer.invoke('pob:pickBuildPlannerDir'),
   pobOpenBuildPlannerDir: () => ipcRenderer.invoke('pob:openBuildPlannerDir'),
   pobResetTrackedCharacter: () => ipcRenderer.invoke('pob:resetTrackedCharacter'),
+  pobGetMigrationProgress: (planKey: string) =>
+    ipcRenderer.invoke('pob:getMigrationProgress', planKey),
+  pobSaveMigrationProgress: (planKey: string, completedStepIds: string[]) =>
+    ipcRenderer.invoke('pob:saveMigrationProgress', planKey, completedStepIds),
 
   onOverlayStatus: (cb: (status: OverlayStatus) => void) => {
     const listener = (_ev: Electron.IpcRendererEvent, status: OverlayStatus) => cb(status);

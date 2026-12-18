@@ -409,6 +409,37 @@ export function searchTreeNodes(graph: PobTreeGraph, query: string): Set<number>
 }
 
 /**
+ * Returns `true` when a visual connector edge between `a` and `b` should be drawn on the passive
+ * tree canvas.
+ *
+ * Mirrors upstream `PassiveTree.lua`: never draw cross-pool bridges between the main tree
+ * (center class-start hub) and ascendancy clusters at the outer edge, or between two different
+ * ascendancies.
+ *
+ * @param a - First endpoint node.
+ * @param b - Second endpoint node.
+ * @returns `true` when the connector belongs to the same passive pool and should be rendered.
+ */
+export function isVisibleTreeEdge(a: PobTreeNode, b: PobTreeNode): boolean {
+  const ascA = a.ascendancyName ?? '';
+  const ascB = b.ascendancyName ?? '';
+  if (ascA !== ascB) return false;
+  if (
+    (a.kind === 'ascendancy-start' || a.kind === 'ascendancy') &&
+    b.kind === 'class-start'
+  ) {
+    return false;
+  }
+  if (
+    (b.kind === 'ascendancy-start' || b.kind === 'ascendancy') &&
+    a.kind === 'class-start'
+  ) {
+    return false;
+  }
+  return true;
+}
+
+/**
  * Computes added, removed, and shared node IDs between two passive tree specs.
  *
  * @param baseNodes - Baseline spec node IDs.

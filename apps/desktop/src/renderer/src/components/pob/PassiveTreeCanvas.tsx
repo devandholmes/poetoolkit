@@ -6,6 +6,7 @@ import {
   findNearestTreeNode,
   findRefundDependentNodes,
   findShortestPathToNode,
+  isVisibleTreeEdge,
   pobFrameKeyForState,
   searchTreeNodes,
   type PobNodeDeltaResult,
@@ -341,6 +342,7 @@ export function PassiveTreeCanvas({
       const a = index.byId.get(edge.from);
       const b = index.byId.get(edge.to);
       if (!a || !b) continue;
+      if (!isVisibleTreeEdge(a, b)) continue;
 
       if (
         (a.x < minVisX && b.x < minVisX) ||
