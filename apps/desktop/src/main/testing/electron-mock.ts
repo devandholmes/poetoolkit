@@ -10,6 +10,10 @@ import { vi } from 'vitest';
 /** Any IPC handler or listener. */
 export type AnyHandler = (...args: any[]) => unknown;
 
+function anyMock() {
+  return vi.fn<(...args: any[]) => any>();
+}
+
 /** Handlers registered with `ipcMain.handle`, by channel. */
 export const ipcHandlers = new Map<string, AnyHandler>();
 /** Listeners registered with `ipcMain.on`, by channel. */
@@ -26,14 +30,14 @@ export const ipcMain = {
 };
 
 /** Mock of `electron.clipboard`. */
-export const clipboard = { writeText: vi.fn(), readText: vi.fn(() => '') };
+export const clipboard = { writeText: vi.fn(async () => {}), readText: vi.fn(async () => '') };
 /** Mock of `electron.dialog`. */
-export const dialog = { showOpenDialog: vi.fn(), showSaveDialog: vi.fn() };
+export const dialog = { showOpenDialog: anyMock(), showSaveDialog: anyMock() };
 /** Mock of `electron.shell`. */
-export const shell = { openExternal: vi.fn() };
+export const shell = { openExternal: anyMock() };
 /** Mock of `electron.app` (unpackaged). */
 export const app = {
-  quit: vi.fn(),
+  quit: anyMock(),
   isPackaged: false,
   getVersion: vi.fn(() => '0.0.0-test'),
   getAppPath: vi.fn(() => '/nonexistent-app'),
@@ -48,18 +52,18 @@ export const nativeImage = {
   createFromDataURL: vi.fn(() => ({ resize: () => ({}) })),
 };
 /** Mock of `electron.net`. */
-export const net = { fetch: vi.fn() };
+export const net = { fetch: anyMock() };
 
 /** Mock of `electron.Tray` that keeps the last context menu. */
 export class Tray {
   /** Last menu passed to `setContextMenu`. */
   menu: unknown = null;
   /** Mocked `setToolTip`. */
-  setToolTip = vi.fn();
+  setToolTip = anyMock();
   /** Mocked `on`. */
-  on = vi.fn();
+  on = anyMock();
   /** Mocked `destroy`. */
-  destroy = vi.fn();
+  destroy = anyMock();
   /**
    * Records the menu.
    *

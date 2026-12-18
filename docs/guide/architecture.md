@@ -30,13 +30,13 @@ Three invariants follow from this layout, and code review enforces them:
 
 | Layer | Technology | Why |
 | :--- | :--- | :--- |
-| Desktop shell | Electron `^39` + `electron-vite` | Transparent frameless overlays bound to the game window. Electron ≥38 includes the fix for the Windows frameless/transparent DWM title-bar strip. |
+| Desktop shell | Electron `^45` + `electron-vite` | Transparent frameless overlays bound to the game window. Electron ≥38 includes the fix for the Windows frameless/transparent DWM title-bar strip. |
 | Renderer | React 19, Tailwind CSS v4, Framer Motion, Lucide | Fast composition of dark, non-intrusive HUD and card UIs. |
 | Client state | Zustand 5 ({js:obj}`useToolkitStore`) | One store hydrated over IPC and kept live by push events. |
-| Validation | Zod 3 | One schema gives runtime validation, defaults, and the TypeScript type of every setting and plugin config. |
+| Validation | Zod 4 | One schema gives runtime validation, defaults, and the TypeScript type of every setting and plugin config. |
 | Storage | `node:sqlite` (`DatabaseSync`), WAL mode | No native addon to compile; settings, drafts, API caches, and stash snapshots in one file. |
 | Windows native | `electron-overlay-window`, `uiohook-napi` | Window-bound overlay and low-level hotkeys without reading game memory or injecting DLLs. |
-| Tests | Vitest 3 + v8 coverage | ≥90% lines/statements/functions and ≥85% branches across `core` and `native-os`. |
+| Tests | Vitest 5 + v8 coverage | ≥90% lines/statements/functions and ≥85% branches across `core` and `native-os`. |
 | Docs | TypeDoc → Sphinx (Furo, MyST) | TSDoc comments in the source are the API reference; see {doc}`../contributing/documentation`. |
 
 ## Repository layout

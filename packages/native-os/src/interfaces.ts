@@ -129,10 +129,10 @@ export interface GlobalShortcutLike {
 
 /** Minimal Electron `clipboard` surface used for item capture and text dispatch. */
 export interface ClipboardLike {
-  /** Reads plain text from the clipboard. */
-  readText(): string;
-  /** Writes plain text to the clipboard. */
-  writeText(text: string): void;
+  /** Reads plain text from the clipboard (synchronous in tests, Promise-returning in Electron 45+). */
+  readText(): string | Promise<string>;
+  /** Writes plain text to the clipboard (synchronous in tests, Promise-returning in Electron 45+). */
+  writeText(text: string): void | Promise<void>;
 }
 
 /**

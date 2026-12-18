@@ -7,7 +7,11 @@ import {
   type PobTreeGraph,
 } from '@poetoolkit/core';
 import type { IPobLuaEngine } from '../pob/pob-engine.js';
-import { PobService, type PobBuildMutationResult } from '../services/pob.js';
+import {
+  PobService,
+  type PobActiveBuildChangedPayload,
+  type PobBuildMutationResult,
+} from '../services/pob.js';
 import { clipboard, invokeIpc, resetElectronMock } from '../testing/electron-mock.js';
 import { createTestContext, type TestContext } from '../testing/fake-context.js';
 import { registerPobHandlers } from './pob.js';
@@ -108,7 +112,7 @@ const SAMPLE_GRAPH: PobTreeGraph = {
 describe('pob:* IPC handlers + PobService', () => {
   let t: TestContext;
   let fakeEngine: IPobLuaEngine;
-  let onActiveBuildChanged: ReturnType<typeof vi.fn>;
+  let onActiveBuildChanged: ReturnType<typeof vi.fn<(payload: PobActiveBuildChangedPayload) => void>>;
 
   beforeEach(async () => {
     resetElectronMock();
@@ -226,7 +230,7 @@ describe('pob:* IPC handlers + PobService', () => {
       }),
     };
 
-    onActiveBuildChanged = vi.fn();
+    onActiveBuildChanged = vi.fn<(payload: PobActiveBuildChangedPayload) => void>();
     const pobService = new PobService(
       t.tmpDir,
       t.ctx.localDb,
@@ -313,7 +317,7 @@ describe('pob:* IPC handlers + PobService', () => {
     expect(delta!.bestSlot).toBe('Weapon 1');
     expect(delta!.comparisons[0].delta.dpsDelta).toBe(2200);
 
-    clipboard.readText.mockReturnValueOnce(bowText);
+    clipboard.readText.mockResolvedValueOnce(bowText);
     const equipped = await invokeIpc<PobBuildMutationResult>('pob:equipClipboardItem', {});
     expect(equipped.doc.items.length).toBeGreaterThanOrEqual(1);
     expect(equipped.doc.itemSets[0].slots['Weapon 1']).toBeDefined();

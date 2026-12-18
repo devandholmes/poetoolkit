@@ -403,7 +403,7 @@ export function registerPobHandlers(ctx: MainContext): void {
     'pob:equipClipboardItem',
     async (_ev, params?: { buildId?: string; slot?: string }) => {
       assertPobEnabled(ctx);
-      const rawText = clipboard.readText().trim();
+      const rawText = (await clipboard.readText()).trim();
       if (!rawText) {
         throw new Error('Clipboard is empty. Copy an item in Path of Exile 2 (Ctrl+C) first.');
       }

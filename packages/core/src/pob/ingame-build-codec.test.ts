@@ -527,4 +527,125 @@ describe('PoE 2 native in-game Build Planner (.build) codec', () => {
       importInGameBuildJsonToPob(' '.repeat(POB_INGAME_BUILD_MAX_BYTES + 16), ctx),
     ).toThrow(/too large/i);
   });
+
+  it('covers export options, gem lookup fallbacks, attribute choices, and cluster/unmapped nodes', () => {
+    const base = makeSampleBuild();
+    const doc = PobBuildDocumentSchema.parse({
+      ...base,
+      ascendancyName: 'Titan',
+      treeSpecs: [
+        {
+          ...base.treeSpecs[1],
+          title: 'Stage A',
+          ascendClassId: 0, // triggers fallback to doc.ascendancyName
+          nodes: [10, 11, 12, 13, 50, 9999, 65536], // 9999 unmapped, 65536 cluster skipped
+          attributeChoices: { '11': 'dex', '12': 'int' },
+        },
+      ],
+      skillSets: undefined,
+      skillGroups: [
+        { label: 'Disabled', slot: '', enabled: false, includeInFullDps: false, mainActiveSkill: 1, gems: [] },
+        {
+          label: 'AllDisabledGems',
+          slot: '',
+          enabled: true,
+          includeInFullDps: true,
+          mainActiveSkill: 1,
+          gems: [{ nameSpec: 'Earthquake', level: 20, quality: 0, enabled: false, count: 1 }],
+        },
+        {
+          label: 'VariantAndSkillIdLookup',
+          slot: 'Weapon 1',
+          enabled: true,
+          includeInFullDps: true,
+          mainActiveSkill: 1,
+          gems: [
+            { nameSpec: 'UnknownAlias', variantId: 'RollingSlam', level: 18, quality: 0, enabled: true, count: 1 },
+            { nameSpec: 'SupportBySkillId', skillId: 'BrutalitySupportPlayer', level: 1, quality: 0, enabled: true, count: 1 },
+            { nameSpec: 'MissingSupport', gemId: 'Invalid', level: 1, quality: 0, enabled: true, count: 1 },
+            { nameSpec: 'Blasphemy', level: 15, quality: 0, enabled: true, count: 1 },
+          ],
+        },
+      ],
+      itemSets: [
+        {
+          id: 2,
+          title: 'Endgame',
+          slots: { 'Weapon 1': 1, 'Ring 1': 2, UnknownSlot: 1, 'Ring 2': 999 },
+        },
+      ],
+    });
+
+    const exported = exportPobBuildToInGameJson(doc, ctx, {
+      specIndex: 0,
+      includeStageInName: true,
+      nameOverride: 'Custom Slam',
+      linkOverride: 'https://example.com/guide',
+      levelInterval: [1, 90],
+      includeUniqueAdditionalText: true,
+    });
+
+    expect(exported.build.name).toBe('Custom Slam - Stage A');
+    expect(exported.build.link).toBe('https://example.com/guide');
+    expect(exported.build.ascendancy).toBe('Warrior1');
+    expect(exported.build.passives?.some((p) => typeof p === 'object' && p.additional_text === '+5 Dexterity')).toBe(true);
+    expect(exported.build.passives?.some((p) => typeof p === 'object' && p.additional_text === '+5 Intelligence')).toBe(true);
+    expect(exported.build.passives?.every((p) => typeof p === 'object' && Array.isArray(p.level_interval))).toBe(true);
+    expect(exported.warnings.some((w) => w.includes('Skipped 1 passive node'))).toBe(true);
+    expect(exported.warnings.some((w) => w.includes('Could not map'))).toBe(true);
+    const ringSlot = exported.build.inventory_slots?.find((s) => s.inventory_id === 'Ring1');
+    expect(ringSlot?.unique_name).toBe("Kalandra's Touch");
+    expect(ringSlot?.additional_text).toBeTruthy();
+
+    // Unknown ascendancy warning when doc has non-existent ascendancy
+    const badAsc = exportPobBuildToInGameJson(
+      PobBuildDocumentSchema.parse({ ...doc, ascendancyName: 'NonexistentAsc' }),
+      ctx,
+    );
+    expect(badAsc.warnings.some((w) => w.includes('Could not map ascendancy'))).toBe(true);
+  });
+
+  it('imports single-number and 1-element level intervals, base-class ascendancy, rarity markup, and empty slots', () => {
+    const raw = JSON.stringify({
+      name: 'Edge Import',
+      ascendancy: 'Warrior',
+      passives: [
+        { id: 'warrior_start', level_interval: 15 },
+        { id: 'strength89', level_interval: [40] },
+      ],
+      skills: [
+        {
+          id: 'Metadata/Items/Gems/SkillGemEarthquake',
+          level_interval: 45,
+          additional_text: 'Level 19, 12% Quality',
+          support_skills: [
+            { id: 'Metadata/Items/Gems/SupportGemFastForward', additional_text: 'Level 5' },
+          ],
+        },
+      ],
+      inventory_slots: [
+        { inventory_id: 'Helm1', unique_name: 'Custom Unique', additional_text: 'Custom Unique\nIron Crown\n+30 Life' },
+        { inventory_id: 'Boots1', additional_text: '<white>{<b>{Rawhide Boots}}\n+10% Movement Speed' },
+        { inventory_id: 'Gloves1', additional_text: '<unique>{<b>{Mystery Gloves}}\n+50 Armour' },
+        { inventory_id: 'Belt1', additional_text: '   ' },
+        { inventory_id: 'Amulet1' },
+      ],
+    });
+
+    const res = importInGameBuildJsonToPob(raw, ctx, { nowMs: 1234 });
+    expect(res.doc.className).toBe('Warrior');
+    expect(res.doc.ascendancyName).toBe('None');
+    expect(res.doc.level).toBe(45);
+    expect(res.doc.skillGroups[0].gems[0]).toMatchObject({ level: 19, quality: 12 });
+    expect(res.doc.skillGroups[0].gems[1]).toMatchObject({ level: 5, quality: 0 });
+    expect(res.doc.items.find((i) => i.name === 'Rawhide Boots')?.rarity).toBe('Normal');
+    expect(res.doc.items.find((i) => i.name === 'Mystery Gloves')?.rarity).toBe('Unique');
+
+    // Unknown ascendancy warning on import
+    const unknownAsc = importInGameBuildJsonToPob(
+      JSON.stringify({ name: 'Bad Asc', ascendancy: 'UnknownClass99' }),
+      ctx,
+    );
+    expect(unknownAsc.warnings.some((w) => w.includes('Unknown ascendancy ID'))).toBe(true);
+  });
 });

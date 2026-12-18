@@ -266,7 +266,7 @@ export interface PluginDefinition<TConfig = Record<string, unknown>> {
    * Every persisted config and every patch from the renderer is merged and parsed through it.
    * Give every field a `.default()` so older saved configs stay valid when fields are added.
    */
-  configSchema: z.ZodType<TConfig, z.ZodTypeDef, unknown>;
+  configSchema: z.ZodType<TConfig, unknown>;
   /** Default configuration; must pass `configSchema` (checked by `register`). */
   defaultConfig: TConfig;
 

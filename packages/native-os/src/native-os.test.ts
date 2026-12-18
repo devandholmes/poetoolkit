@@ -338,6 +338,95 @@ describe('WindowsInputHookAdapter', () => {
     expect(compClip).toBe('/hideout');
     companionAdapter.dispose();
   });
+
+  it('supports async Promise-returning ClipboardLike (Electron 45+) and handles validation and error paths', async () => {
+    const keyMap = { C: 46, Ctrl: 29, Alt: 56, Enter: 28, V: 47, F: 33, A: 30, D: 32 };
+    let clipText = 'initial async clip';
+    const sampleBow = POE2_SAMPLE_ITEMS[0].clipboardText;
+    let shouldFailKey = false;
+    const keyTap = vi.fn((code: number) => {
+      if (shouldFailKey) throw new Error('synthetic key failure');
+      if (code === keyMap.C) clipText = sampleBow;
+    });
+
+    const fakeUiohook: UiohookModuleLike = {
+      UiohookKey: keyMap,
+      uIOhook: {
+        start: vi.fn(),
+        stop: vi.fn(),
+        on: vi.fn(),
+        off: vi.fn(),
+        keyTap,
+      },
+    };
+
+    const adapter = new WindowsInputHookAdapter(fakeUiohook);
+    await adapter.start({
+      globalShortcut: { register: vi.fn(() => true), unregisterAll: vi.fn() },
+      isGameFocused: () => true,
+      isCompanionMode: () => false,
+    });
+    // Replacing bindings twice exercises listener teardown
+    adapter.setBindings([{ action: 'priceCheck', accelerator: 'Ctrl+Alt+Shift+Meta+d', requireGameFocus: true }], vi.fn());
+    adapter.setBindings([{ action: 'priceCheck', accelerator: 'Ctrl+D', requireGameFocus: true }], vi.fn());
+    expect(adapter.isSyntheticClipboardActive()).toBe(false);
+
+    const asyncClipboard = {
+      readText: async () => clipText,
+      writeText: async (t: string) => {
+        clipText = t;
+      },
+    };
+
+    const captured = await adapter.captureHoveredItemText(asyncClipboard, false);
+    expect(captured).toBe(sampleBow);
+    expect(clipText).toBe('initial async clip');
+    expect(adapter.isSyntheticClipboardActive()).toBe(false);
+
+    // Search paste validation rejects multiline or oversized text
+    expect((await adapter.sendSingleActionText(asyncClipboard, 'line1\nline2', 'search-paste')).ok).toBe(false);
+    expect((await adapter.sendSingleActionText(asyncClipboard, 'a'.repeat(260), 'search-paste')).ok).toBe(false);
+
+    // Injection error restores clipboard and clears isSyntheticClipboardActive
+    shouldFailKey = true;
+    const failed = await adapter.sendSingleActionText(asyncClipboard, '/hideout', 'chat-command');
+    expect(failed.ok).toBe(false);
+    expect(failed.error).toContain('synthetic key failure');
+    expect(clipText).toBe('initial async clip');
+    expect(adapter.isSyntheticClipboardActive()).toBe(false);
+
+    adapter.dispose();
+
+    // Portable/stub adapters also work with async ClipboardLike and reject unsafe URLs
+    const basic = new BasicGlobalShortcutInputAdapter();
+    await basic.start({
+      globalShortcut: {
+        register: vi.fn(() => {
+          throw new Error('conflict');
+        }),
+        unregisterAll: vi.fn(),
+      },
+    });
+    basic.setBindings([{ action: 'priceCheck', accelerator: 'Ctrl+D' }], vi.fn());
+    expect(basic.isSyntheticClipboardActive()).toBe(false);
+    expect(await basic.captureHoveredItemText(asyncClipboard)).toBeNull();
+    expect((await basic.sendSingleActionText(asyncClipboard, 'bad\nsearch', 'search-paste')).ok).toBe(false);
+    expect((await basic.sendSingleActionText(asyncClipboard, '"life"', 'search-paste')).ok).toBe(true);
+    expect(clipText).toBe('"life"');
+    basic.dispose();
+
+    const browser = new PortableBrowserLauncherAdapter();
+    expect(browser.detectInstalledBrowsers()).toHaveLength(1);
+    const fallbackOpenExternal = vi.fn(async () => {});
+    expect((await browser.openUrl('javascript:alert(1)', { fallbackOpenExternal })).ok).toBe(false);
+    expect((await browser.openUrl('https://poe2wiki.net', { fallbackOpenExternal })).ok).toBe(true);
+    expect(fallbackOpenExternal).toHaveBeenCalledWith('https://poe2wiki.net');
+
+    const otherPaths = new FuturePlatformPaths('other');
+    expect(otherPaths.getCandidateClientLogPaths()).toEqual([]);
+    expect(otherPaths.findDefaultClientLogPath()).toBeNull();
+    expect(otherPaths.getGameConfigPath()).toContain('poe2_production_Config.ini');
+  });
 });
 
 describe('Overlay Adapters & Factory', () => {

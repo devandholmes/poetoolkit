@@ -95,5 +95,17 @@ describe('BuildPlanner cross-platform paths & atomic .build file I/O', () => {
 
     // Passing a directory path to readInGameBuildFile rejects cleanly
     await expect(readInGameBuildFile(dir)).rejects.toThrow(/regular file/i);
+
+    // Subdirectories named *.build are ignored when listing
+    fs.mkdirSync(path.join(dir, 'subdir.build'));
+    expect((await listInGameBuildFiles(dir)).map((f) => f.filename)).toEqual(['big.build']);
+
+    // Non-retryable rename failure cleans up the temporary sibling file
+    const conflictName = 'OccupiedDir.build';
+    fs.mkdirSync(path.join(dir, conflictName));
+    await expect(
+      writeInGameBuildFileAtomic(dir, conflictName, '{"name":"Occupied"}\n'),
+    ).rejects.toThrow();
+    expect(fs.readdirSync(dir).filter((n) => n.endsWith('.tmp'))).toEqual([]);
   });
 });
