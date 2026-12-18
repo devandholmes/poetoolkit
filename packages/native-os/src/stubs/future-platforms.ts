@@ -186,7 +186,7 @@ export class BasicGlobalShortcutInputAdapter implements IInputHookAdapter {
   }
 
   async captureHoveredItemText(clipboard: ClipboardLike): Promise<string | null> {
-    const text = clipboard.readText();
+    const text = await clipboard.readText();
     return isPoEItemClipboard(text) ? text : null;
   }
 
@@ -201,7 +201,7 @@ export class BasicGlobalShortcutInputAdapter implements IInputHookAdapter {
     } else if (/[\r\n\0]/.test(text) || text.length > 256) {
       return { ok: false, error: 'Search paste text must be a single line of at most 256 characters.' };
     }
-    clipboard.writeText(text);
+    await clipboard.writeText(text);
     return { ok: true };
   }
 

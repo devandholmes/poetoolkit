@@ -6,8 +6,9 @@
  * with a message that names the missing piece.
  */
 import { describe, expect, it } from 'vitest';
-import { HotkeyConfigSchema, PanelLayoutsSchema } from '../modules/manifest.js';
+import { AppSettingsSchema, HotkeyConfigSchema, PanelLayoutsSchema } from '../modules/manifest.js';
 import { DEFAULT_PANEL_LAYOUTS, PANEL_SIZE_LIMITS } from '../overlay/layout.js';
+import { PobBuildDocumentSchema } from '../pob/types.js';
 import { POETOOLKIT_VERSION } from '../version.js';
 import { BUILTIN_PLUGINS, getBuiltinPluginManifest } from './builtins.js';
 import { definePlugin } from './define.js';
@@ -98,5 +99,22 @@ describe('built-in plugin wiring', () => {
   it('definePlugin returns the definition unchanged', () => {
     const def = BUILTIN_PLUGINS[0];
     expect(definePlugin(def)).toBe(def);
+  });
+
+  it('populates nested schema defaults when parsing empty or partial objects (Zod 4 prefault)', () => {
+    const defaults = AppSettingsSchema.parse({});
+    expect(defaults.hotkeys.priceCheck).toBe('Ctrl+D');
+    expect(defaults.panelLayouts.pob.width).toBe(DEFAULT_PANEL_LAYOUTS.pob.width);
+    expect(defaults.stashSearch.rail.maxVisibleRows).toBeGreaterThan(0);
+    expect(defaults.vendorAutomation.autoShowTownPresetBar).toBe(true);
+    expect(defaults.updates.autoCheckOnStartup).toBe(true);
+
+    const partial = AppSettingsSchema.parse({ stashSearch: { accountName: 'Exile' } });
+    expect(partial.stashSearch.accountName).toBe('Exile');
+    expect(partial.stashSearch.rail.arrowSide).toBe('right');
+
+    const pobDoc = PobBuildDocumentSchema.parse({ id: 'prefault-test' });
+    expect(pobDoc.config.enemyIsBoss).toBe('None');
+    expect(pobDoc.config.entries).toEqual({});
   });
 });

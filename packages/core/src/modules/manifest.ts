@@ -221,7 +221,7 @@ export const StashSearchConfigSchema = z.object({
   autoClearOnZoneLeave: z.boolean().default(true),
   /** Deprecated: superseded by the `regex-builder` config `autoSyncPublicStashOnStartup` (read only by the one-time settings migration). */
   autoSyncOnStartup: z.boolean().default(true),
-  rail: StashRailCalibrationSchema.default({}),
+  rail: StashRailCalibrationSchema.prefault({}),
 });
 
 /** Schema of GitHub Releases auto-update settings. */
@@ -262,17 +262,17 @@ export const AppSettingsSchema = z.object({
   /** Executable used when `preferredBrowserId` is `custom`. */
   customBrowserPath: z.string().default(''),
   /** Rebindable accelerators. */
-  hotkeys: HotkeyConfigSchema.default({}),
+  hotkeys: HotkeyConfigSchema.prefault({}),
   /** Memorized floating-panel layouts. */
-  panelLayouts: PanelLayoutsSchema.default({}),
+  panelLayouts: PanelLayoutsSchema.prefault({}),
   /** Saved Stash/Vendor regex presets. */
   savedRegexPresets: z.array(SavedRegexPresetSchema).default([]),
   /** Public-stash search settings. */
-  stashSearch: StashSearchConfigSchema.default({}),
+  stashSearch: StashSearchConfigSchema.prefault({}),
   /** Deprecated legacy vendor toggles; superseded by the `regex-builder` plugin config. */
-  vendorAutomation: VendorAutomationConfigSchema.default({}),
+  vendorAutomation: VendorAutomationConfigSchema.prefault({}),
   /** GitHub Releases auto-update settings. */
-  updates: UpdateConfigSchema.default({}),
+  updates: UpdateConfigSchema.prefault({}),
   /** Persisted enabled state and isolated per-plugin settings keyed by PluginManifest.id */
   plugins: z.record(z.string(), PluginPersistedEntrySchema).default({}),
   /** IDs of the one-time settings migrations the host has already applied (never re-run). */

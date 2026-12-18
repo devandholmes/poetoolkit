@@ -252,13 +252,13 @@ export class WindowsInputHookAdapter implements IInputHookAdapter {
   ): Promise<string | null> {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
-      const current = clipboard.readText();
+      const current = await clipboard.readText();
       if (current && current !== sentinel) {
         return current;
       }
       await sleep(20);
     }
-    const finalRead = clipboard.readText();
+    const finalRead = await clipboard.readText();
     return finalRead && finalRead !== sentinel ? finalRead : null;
   }
 
@@ -266,7 +266,7 @@ export class WindowsInputHookAdapter implements IInputHookAdapter {
     clipboard: ClipboardLike,
     preferAdvanced = true,
   ): Promise<string | null> {
-    const previousClipboard = clipboard.readText();
+    const previousClipboard = await clipboard.readText();
 
     // When PoE 2 is not focused (Companion Mode), inspect the existing clipboard directly
     if (!this.isGameFocused()) {
@@ -287,7 +287,7 @@ export class WindowsInputHookAdapter implements IInputHookAdapter {
       // Wait briefly for the user's trigger key (e.g. D in Ctrl+D) to settle so PoE 2
       // does not see Ctrl+Alt+D+C simultaneously.
       await sleep(40);
-      clipboard.writeText(sentinel);
+      await clipboard.writeText(sentinel);
 
       // 1st attempt: Ctrl+Alt+C (PoE 2 Advanced Descriptions with tiers, ranges & crafting tags)
       const primaryModifiers = preferAdvanced
@@ -324,7 +324,11 @@ export class WindowsInputHookAdapter implements IInputHookAdapter {
       return isPoEItemClipboard(previousClipboard) ? previousClipboard : null;
     } finally {
       await sleep(20);
-      clipboard.writeText(previousClipboard);
+      try {
+        await clipboard.writeText(previousClipboard);
+      } catch {
+        // Best-effort clipboard restore; always clear injection flag below
+      }
       this.isInjecting = false;
     }
   }
@@ -348,8 +352,8 @@ export class WindowsInputHookAdapter implements IInputHookAdapter {
       return { ok: false, error: 'Another input action is already in progress.' };
     }
 
-    const previousClipboard = clipboard.readText();
-    clipboard.writeText(text);
+    const previousClipboard = await clipboard.readText();
+    await clipboard.writeText(text);
 
     if ((!options?.forceDispatch && !this.isGameFocused()) || !this.uiohook) {
       this.onDebugEvent?.('sendText:skipped', {
@@ -383,7 +387,7 @@ export class WindowsInputHookAdapter implements IInputHookAdapter {
       }
 
       await sleep(75);
-      clipboard.writeText(previousClipboard);
+      await clipboard.writeText(previousClipboard);
       this.onDebugEvent?.('sendText:dispatched', {
         mode,
         text,
@@ -391,7 +395,11 @@ export class WindowsInputHookAdapter implements IInputHookAdapter {
       });
       return { ok: true };
     } catch (err) {
-      clipboard.writeText(previousClipboard);
+      try {
+        await clipboard.writeText(previousClipboard);
+      } catch {
+        // Best-effort clipboard restore
+      }
       return {
         ok: false,
         error: err instanceof Error ? err.message : 'Failed to dispatch text action.',

@@ -52,7 +52,7 @@ PoEToolkit is a TypeScript npm-workspaces monorepo. Dependencies point one way:
 3. **OS independence**: declare in `packages/native-os/src/interfaces.ts`, implement in
    `src/windows/`, stub in `src/stubs/future-platforms.ts`, wire in `src/factory.ts`.
 4. **Electron, Windows DWM, and security hardening**
-   - Stay on Electron `>=38` (currently `^39.8.10`).
+   - Stay on Electron `>=38` (currently `^45.8.1`).
    - Keep `thickFrame: false`, `roundedCorners: false`, `backgroundMaterial: 'none'`,
      `minimizable: false`, `maximizable: false`, `fullscreenable: false`,
      `autoHideMenuBar: true`, `win.removeMenu()`, and `win.setTitle('')` while attached.

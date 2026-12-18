@@ -17,7 +17,18 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { Minimatch } from 'minimatch';
 import * as td from 'typedoc';
+
+// TypeDoc 0.28.x invokes Minimatch.prototype.matchOne(childPath, row, partial), which minimatch 11
+// removed when replacing its internal matcher. Shim it onto Minimatch.prototype.match(..., partial)
+// while package.json overrides minimatch to >=11.0.8 to resolve GHSA-g3hv-75wg-m249 / GHSA-c859-jr93-m5j4.
+if (typeof Minimatch.prototype.matchOne !== 'function') {
+  Minimatch.prototype.matchOne = function matchOneShim(fileParts, _patternRow, partial) {
+    const candidate = Array.isArray(fileParts) ? fileParts.join('/') : String(fileParts);
+    return this.match(candidate, Boolean(partial));
+  };
+}
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const args = process.argv.slice(2);
@@ -418,88 +429,125 @@ function moduleDocOf(file) {
 
 // ----------------------------------------------------------------------------- zod runtime
 
+function zodDefOf(schema) {
+  return schema?._zod?.def ?? schema?.def ?? null;
+}
+
 function zodDescribe(schema, exportsByValue) {
   let s = schema;
-  let def;
+  let defVal;
   let hasDefault = false;
   let optional = false;
   let nullable = false;
   for (let guard = 0; guard < 20; guard++) {
-    const name = s?._def?.typeName;
-    if (name === 'ZodDefault') {
+    const d = zodDefOf(s);
+    const kind = d?.type;
+    if (kind === 'default' || kind === 'prefault') {
       hasDefault = true;
-      def = s._def.defaultValue();
-      s = s._def.innerType;
-    } else if (name === 'ZodOptional') {
+      defVal = typeof d.defaultValue === 'function' ? d.defaultValue() : d.defaultValue;
+      s = d.innerType;
+    } else if (kind === 'optional') {
       optional = true;
-      s = s._def.innerType;
-    } else if (name === 'ZodNullable') {
+      s = d.innerType;
+    } else if (kind === 'nullable') {
       nullable = true;
-      s = s._def.innerType;
-    } else if (name === 'ZodEffects') {
-      s = s._def.schema;
-    } else if (name === 'ZodCatch' || name === 'ZodReadonly' || name === 'ZodBranded') {
-      s = s._def.innerType ?? s._def.type;
+      s = d.innerType;
+    } else if (kind === 'pipe') {
+      s = d.out ?? d.in;
+    } else if (kind === 'catch' || kind === 'readonly' || kind === 'nonoptional') {
+      s = d.innerType;
     } else break;
   }
   const ref = exportsByValue.get(s) ?? null;
   const constraints = [];
   let type;
-  const name = s?._def?.typeName;
-  switch (name) {
-    case 'ZodString':
+  const d = zodDefOf(s);
+  const kind = d?.type;
+  const checks = (d?.checks ?? []).map((c) => c?._zod?.def ?? c?.def ?? c).filter(Boolean);
+  switch (kind) {
+    case 'string':
       type = 'string';
-      for (const c of s._def.checks ?? []) {
-        if (c.kind === 'min') constraints.push(`min length ${c.value}`);
-        if (c.kind === 'max') constraints.push(`max length ${c.value}`);
-        if (c.kind === 'regex') constraints.push(`matches ${c.regex}`);
-        if (c.kind === 'url') constraints.push('URL');
+      if (d.format === 'url') constraints.push('URL');
+      for (const c of checks) {
+        if (c.check === 'min_length') constraints.push(`min length ${c.minimum}`);
+        if (c.check === 'max_length') constraints.push(`max length ${c.maximum}`);
+        if (c.check === 'length_equals') constraints.push(`length ${c.length}`);
+        if (c.check === 'string_format') {
+          if (c.format === 'regex' && c.pattern) constraints.push(`matches ${c.pattern}`);
+          if (c.format === 'url') constraints.push('URL');
+        }
       }
       break;
-    case 'ZodNumber':
-      type = (s._def.checks ?? []).some((c) => c.kind === 'int') ? 'integer' : 'number';
-      for (const c of s._def.checks ?? []) {
-        if (c.kind === 'min') constraints.push(`${c.inclusive ? '≥' : '>'} ${c.value}`);
-        if (c.kind === 'max') constraints.push(`${c.inclusive ? '≤' : '<'} ${c.value}`);
+    case 'int':
+    case 'number': {
+      const isInt =
+        kind === 'int' ||
+        Boolean(s?.isInt) ||
+        checks.some(
+          (c) =>
+            c.check === 'number_format' &&
+            (c.format === 'safeint' || c.format === 'int32' || c.format === 'uint32'),
+        );
+      type = isInt ? 'integer' : 'number';
+      for (const c of checks) {
+        if (c.check === 'greater_than') {
+          // Skip Zod 4's built-in safeint MIN_SAFE_INTEGER bound when describing integer fields.
+          if (isInt && c.value === Number.MIN_SAFE_INTEGER) continue;
+          constraints.push(`${c.inclusive ? '≥' : '>'} ${c.value}`);
+        }
+        if (c.check === 'less_than') {
+          if (isInt && c.value === Number.MAX_SAFE_INTEGER) continue;
+          constraints.push(`${c.inclusive ? '≤' : '<'} ${c.value}`);
+        }
       }
       break;
-    case 'ZodBoolean':
+    }
+    case 'boolean':
       type = 'boolean';
       break;
-    case 'ZodEnum':
-      type = s._def.values.map((v) => `'${v}'`).join(' | ');
+    case 'enum':
+      type = Object.values(d.entries ?? {})
+        .map((v) => `'${v}'`)
+        .join(' | ');
       break;
-    case 'ZodLiteral':
-      type = JSON.stringify(s._def.value);
+    case 'literal':
+      type = (d.values ?? []).map((v) => JSON.stringify(v)).join(' | ');
       break;
-    case 'ZodArray': {
-      const inner = zodDescribe(s._def.type, exportsByValue);
+    case 'array': {
+      const inner = zodDescribe(d.element, exportsByValue);
       type = `${inner.ref ?? inner.type}[]`;
       break;
     }
-    case 'ZodRecord': {
-      const k = zodDescribe(s._def.keyType, exportsByValue);
-      const v = zodDescribe(s._def.valueType, exportsByValue);
+    case 'record': {
+      const k = zodDescribe(d.keyType, exportsByValue);
+      const v = zodDescribe(d.valueType, exportsByValue);
       type = `Record<${k.ref ?? k.type}, ${v.ref ?? v.type}>`;
       break;
     }
-    case 'ZodObject':
+    case 'object':
       type = 'object';
       break;
-    case 'ZodUnion':
-      type = s._def.options.map((o) => zodDescribe(o, exportsByValue).type).join(' | ');
+    case 'union':
+      type = (d.options ?? []).map((o) => zodDescribe(o, exportsByValue).type).join(' | ');
       break;
-    case 'ZodUnknown':
+    case 'unknown':
       type = 'unknown';
       break;
-    case 'ZodAny':
+    case 'any':
       type = 'any';
       break;
     default:
-      type = name ? name.replace(/^Zod/, '').toLowerCase() : 'unknown';
+      type = kind ? String(kind).toLowerCase() : 'unknown';
   }
   if (nullable) type += ' | null';
-  return { type, ref, constraints, optional: optional && !hasDefault, hasDefault, default: hasDefault ? def : undefined };
+  return {
+    type,
+    ref,
+    constraints,
+    optional: optional && !hasDefault,
+    hasDefault,
+    default: hasDefault ? defVal : undefined,
+  };
 }
 
 async function introspectSchemas(symbols) {
@@ -507,11 +555,11 @@ async function introspectSchemas(symbols) {
   const core = await import(pathToFileURL(dist).href);
   const exportsByValue = new Map();
   for (const [name, value] of Object.entries(core)) {
-    if (value && typeof value === 'object' && value._def?.typeName) exportsByValue.set(value, name);
+    if (value && typeof value === 'object' && zodDefOf(value)?.type) exportsByValue.set(value, name);
   }
   const schemas = {};
   for (const [name, value] of Object.entries(core)) {
-    if (value?._def?.typeName !== 'ZodObject') continue;
+    if (zodDefOf(value)?.type !== 'object') continue;
     const docs = symbols[name]?.schemaRef ?? {};
     const fields = [];
     for (const [field, fieldSchema] of Object.entries(value.shape)) {

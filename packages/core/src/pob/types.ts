@@ -226,7 +226,7 @@ export const PobBuildDocumentSchema = z.object({
   /** All skill loadouts (`<Skills><SkillSet .../></Skills>`) preserved for multi-stage builds. */
   skillSets: z.array(PobSkillSetSchema).max(50).optional(),
   /** Combat & environment configuration (`<Config>`). */
-  config: PobBuildConfigSchema.default({}),
+  config: PobBuildConfigSchema.prefault({}),
   /** Unknown `<PathOfBuilding2>` XML fragments preserved verbatim for lossless re-export. */
   passthroughXml: z.array(z.string().max(1_000_000)).max(64).default([]),
   /** Epoch milliseconds when this build was created locally. */

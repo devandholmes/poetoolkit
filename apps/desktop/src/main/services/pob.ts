@@ -117,7 +117,7 @@ export interface PobServiceCallbacks {
   /** Called when the active build or build list mutates. */
   onActiveBuildChanged: (payload: PobActiveBuildChangedPayload) => void;
   /** Reads plain text from the OS clipboard (defaults to empty string when omitted). */
-  readClipboardText?: () => string;
+  readClipboardText?: () => string | Promise<string>;
   /** Returns the platform default PoE 2 `BuildPlanner` folder (from `nativeBridge.paths`). */
   getDefaultBuildPlannerDir?: () => string;
   /** Returns `true` while PoEToolkit itself is driving synthetic clipboard capture. */
@@ -146,6 +146,7 @@ export class PobService {
   private clipboardTimer: ReturnType<typeof setInterval> | null = null;
   private lastClipboardHash = '';
   private clipboardSeeded = false;
+  private clipboardPollInFlight = false;
   private clipboardEvalInFlight = false;
   private pendingClipboardText: string | null = null;
   private disposed = false;
@@ -392,17 +393,14 @@ export class PobService {
 
     // Only read the clipboard right now when observation is currently allowed (PoE 2 focused);
     // otherwise seed lazily on the first focused poll tick so non-game clipboard text is never read.
+    this.lastClipboardHash = '';
+    this.clipboardSeeded = false;
     if (!this.callbacks.shouldObserveClipboard || this.callbacks.shouldObserveClipboard()) {
-      const initialText = this.safeReadClipboard();
-      this.lastClipboardHash = initialText ? this.sha256(initialText) : '';
-      this.clipboardSeeded = true;
-    } else {
-      this.lastClipboardHash = '';
-      this.clipboardSeeded = false;
+      void this.pollClipboardOnce();
     }
 
     this.clipboardTimer = setInterval(() => {
-      this.pollClipboardOnce();
+      void this.pollClipboardOnce();
     }, CLIPBOARD_POLL_MS);
   }
 
@@ -1448,9 +1446,9 @@ export class PobService {
     this.pendingClipboardText = null;
   }
 
-  private safeReadClipboard(): string {
+  private async safeReadClipboard(): Promise<string> {
     try {
-      return this.callbacks.readClipboardText?.() ?? '';
+      return (await this.callbacks.readClipboardText?.()) ?? '';
     } catch {
       return '';
     }
@@ -1460,14 +1458,29 @@ export class PobService {
     return crypto.createHash('sha256').update(text).digest('hex');
   }
 
-  private pollClipboardOnce(): void {
-    if (this.disposed || !this.isPluginEnabled() || !this.getConfig().autoCompareClipboardItems) {
+  private async pollClipboardOnce(): Promise<void> {
+    if (
+      this.clipboardPollInFlight ||
+      this.disposed ||
+      !this.isPluginEnabled() ||
+      !this.getConfig().autoCompareClipboardItems
+    ) {
       return;
     }
     if (this.callbacks.isSyntheticClipboardActive?.()) return;
     if (this.callbacks.shouldObserveClipboard && !this.callbacks.shouldObserveClipboard()) return;
 
-    const text = this.safeReadClipboard();
+    this.clipboardPollInFlight = true;
+    let text: string;
+    try {
+      text = await this.safeReadClipboard();
+    } finally {
+      this.clipboardPollInFlight = false;
+    }
+
+    if (this.disposed || !this.isPluginEnabled() || !this.getConfig().autoCompareClipboardItems) {
+      return;
+    }
     if (!this.clipboardSeeded) {
       this.lastClipboardHash = text ? this.sha256(text) : '';
       this.clipboardSeeded = true;

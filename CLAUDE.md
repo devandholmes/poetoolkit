@@ -8,7 +8,7 @@ This file provides repository-specific instructions for Claude Code and other AI
 
 - `packages/core` (`@poetoolkit/core`) — Pure TypeScript domain logic + plugin system (`definePlugin`, `PluginRegistry`, coded `PluginRegistryError`s, manifest-derived hotkeys) + Zod config schemas. **Zero `electron` or `node:*` imports allowed.**
 - `packages/native-os` (`@poetoolkit/native-os`) — OS-agnostic adapter contracts (`src/interfaces.ts`), `node:sqlite` WAL store (`src/storage/sqlite-store.ts`), `Client.txt` watcher, Windows adapters (`src/windows/`), and Linux/macOS stubs (`src/stubs/`).
-- `apps/desktop` (`@poetoolkit/desktop`) — Electron `^39.8.10` Main/Preload + React 19 + Tailwind CSS v4 + Zustand Renderer hosting modular plugins (`src/renderer/src/plugins/`) and a Tabbed Settings UI (`SettingsPanel.tsx`).
+- `apps/desktop` (`@poetoolkit/desktop`) — Electron `^45.8.1` Main/Preload + React 19 + Tailwind CSS v4 + Zustand Renderer hosting modular plugins (`src/renderer/src/plugins/`) and a Tabbed Settings UI (`SettingsPanel.tsx`).
 
 ## Essential Commands
 

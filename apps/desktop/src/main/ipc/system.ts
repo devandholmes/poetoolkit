@@ -65,7 +65,7 @@ export function registerSystemHandlers(ctx: MainContext): void {
   handleIpc(
     'actions:copyText',
     async (_ev, text: string) => {
-      clipboard.writeText(text);
+      await clipboard.writeText(text);
     },
     (text) => ({ chars: text.length }),
   );

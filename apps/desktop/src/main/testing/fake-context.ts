@@ -41,6 +41,10 @@ export function economySnapshot(league: string, source: EconomySnapshot['source'
   return { league, updatedAtMs: 1, entriesCount: 3, source };
 }
 
+function anyMock() {
+  return vi.fn<(...args: any[]) => any>();
+}
+
 /**
  * Creates a test context. Call `cleanup()` when done.
  *
@@ -80,8 +84,8 @@ export async function createTestContext(options: TestContextOptions = {}) {
       setMode: vi.fn((mode: OverlayStatus['mode']) => {
         overlayStatus.mode = mode;
       }),
-      focusGameTarget: vi.fn(),
-      setMousePassthrough: vi.fn(),
+      focusGameTarget: anyMock(),
+      setMousePassthrough: anyMock(),
       onStatusChange: vi.fn((listener: (status: OverlayStatus) => void) => {
         overlayListener = listener;
         return () => {};
@@ -89,14 +93,14 @@ export async function createTestContext(options: TestContextOptions = {}) {
     },
     input: {
       driverName: 'test',
-      setBindings: vi.fn(),
+      setBindings: anyMock(),
       captureHoveredItemText: vi.fn(async () => null as string | null),
       sendSingleActionText: vi.fn(async () => ({ ok: true })),
       isSyntheticClipboardActive: vi.fn(() => false),
     },
     gameLog: {
       start: vi.fn(async () => {}),
-      stop: vi.fn(),
+      stop: anyMock(),
       onEvent: vi.fn((listener: (event: GameLogEvent) => void) => {
         gameLogListener = listener;
         return () => {};
@@ -106,7 +110,7 @@ export async function createTestContext(options: TestContextOptions = {}) {
       detectInstalledBrowsers: vi.fn(() => []),
       openUrl: vi.fn(async () => ({ ok: true })),
     },
-    dispose: vi.fn(),
+    dispose: anyMock(),
   };
 
   const services = {
@@ -131,9 +135,9 @@ export async function createTestContext(options: TestContextOptions = {}) {
       resolveCanonicalBaseType: vi.fn((item: { baseType: string }) => ({ baseType: item.baseType })),
       matchTradeStat: vi.fn(() => null),
       buildQueryPayload: vi.fn(() => ({})),
-      search: vi.fn(),
+      search: anyMock(),
     },
-    stash: { syncStash: vi.fn() },
+    stash: { syncStash: anyMock() },
     wiki: {
       searchArticles: vi.fn(async () => []),
       fetchArticleSummary: vi.fn(async () => null),
@@ -155,7 +159,7 @@ export async function createTestContext(options: TestContextOptions = {}) {
         installedVersions: [],
       })),
       runStartupMaintenance: vi.fn(async () => {}),
-      syncRuntimeWithPluginState: vi.fn(),
+      syncRuntimeWithPluginState: anyMock(),
       checkRuntimeUpdate: vi.fn(async () => ({})),
       installRuntimeUpdate: vi.fn(async () => ({})),
       rollbackRuntime: vi.fn(async () => ({})),
@@ -172,7 +176,7 @@ export async function createTestContext(options: TestContextOptions = {}) {
       saveSnapshot: vi.fn(() => ({})),
       listSnapshots: vi.fn(() => []),
       restoreSnapshot: vi.fn(async () => ({})),
-      deleteSnapshot: vi.fn(),
+      deleteSnapshot: anyMock(),
       calculateBuild: vi.fn(async () => ({})),
       equipItem: vi.fn(async () => ({})),
       updatePassives: vi.fn(async () => ({})),
@@ -194,25 +198,25 @@ export async function createTestContext(options: TestContextOptions = {}) {
       })),
       getArtReport: vi.fn(() => null),
       handleLevelUp: vi.fn(() => true),
-      clearLearnedTrackedCharacter: vi.fn(),
-      dispose: vi.fn(),
+      clearLearnedTrackedCharacter: anyMock(),
+      dispose: anyMock(),
     },
   };
 
   const window = {
     destroyed: false,
     isDestroyed: vi.fn(() => window.destroyed),
-    focus: vi.fn(),
-    minimize: vi.fn(),
+    focus: anyMock(),
+    minimize: anyMock(),
     getBounds: vi.fn(() => ({ x: 100, y: 100, width: 800, height: 600 })),
-    webContents: { send: vi.fn(), focus: vi.fn() },
+    webContents: { send: anyMock(), focus: anyMock() },
   };
 
   const debug = {
-    logger: { log: vi.fn() },
+    logger: { log: anyMock() },
     enabled: options.debugEnabled ?? false,
     logFilePath: null,
-    close: vi.fn(),
+    close: anyMock(),
   };
 
   const ctx: MainContext = {
@@ -225,9 +229,9 @@ export async function createTestContext(options: TestContextOptions = {}) {
     state: createMainRuntimeState(),
     getMainWindow: () =>
       (options.noWindow ? null : window) as unknown as ReturnType<MainContext['getMainWindow']>,
-    log: vi.fn(),
-    registerHotkeys: vi.fn(),
-    refreshTrayMenu: vi.fn(),
+    log: anyMock(),
+    registerHotkeys: anyMock(),
+    refreshTrayMenu: anyMock(),
   };
 
   return {
