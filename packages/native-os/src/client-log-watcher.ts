@@ -19,6 +19,9 @@ const TIMESTAMP_PREFIX_RE = /^(\d{4}\/\d{2}\/\d{2}\s+\d{2}:\d{2}:\d{2})\s+/;
 const WHISPER_RE =
   /^(\d{4}\/\d{2}\/\d{2}\s+\d{2}:\d{2}:\d{2})\s+\d+\s+[0-9a-f]+\s+\[INFO Client \d+\]\s*@(From|To)\s+(?:<[^>]+>\s+)?([^:]+):\s*(.+)$/i;
 
+const LEVEL_UP_RE =
+  /^(\d{4}\/\d{2}\/\d{2}\s+\d{2}:\d{2}:\d{2})\s+\d+\s+[0-9a-f]+\s+\[INFO Client \d+\]\s*:\s*(.+?)\s+\(([^)]+)\)\s+is now level\s+(\d+)\.?$/i;
+
 /**
  * Pure parser for a single Path of Exile 2 `Client.txt` log line.
  */
@@ -59,6 +62,20 @@ export function parseClientLogLine(line: string): GameLogEvent | null {
     };
   }
 
+  const levelMatch = trimmed.match(LEVEL_UP_RE);
+  if (levelMatch) {
+    const level = Number(levelMatch[4]);
+    if (Number.isInteger(level) && level >= 1 && level <= 100) {
+      return {
+        type: 'level-up',
+        timestamp: levelMatch[1],
+        characterName: levelMatch[2].trim(),
+        className: levelMatch[3].trim(),
+        level,
+      };
+    }
+  }
+
   const vendorNpc = detectPoE2VendorNpcFromLogLine(trimmed);
   if (vendorNpc) {
     const tsMatch = trimmed.match(TIMESTAMP_PREFIX_RE);
@@ -79,6 +96,7 @@ export function parseClientLogLine(line: string): GameLogEvent | null {
 export class IncrementalClientLogWatcher implements IGameLogWatcher {
   private watchedPath: string | null = null;
   private lastOffset = 0;
+  private remainder = '';
   private pollTimer: ReturnType<typeof setInterval> | null = null;
   private listeners = new Set<(event: GameLogEvent) => void>();
   private reading = false;
@@ -126,6 +144,7 @@ export class IncrementalClientLogWatcher implements IGameLogWatcher {
     }
     this.watchedPath = null;
     this.lastOffset = 0;
+    this.remainder = '';
   }
 
   getWatchedPath(): string | null {
@@ -153,6 +172,7 @@ export class IncrementalClientLogWatcher implements IGameLogWatcher {
       if (stat.size < this.lastOffset) {
         // Log rotated or truncated
         this.lastOffset = 0;
+        this.remainder = '';
       }
       const delta = stat.size - this.lastOffset;
       if (delta > 0) {
@@ -177,14 +197,31 @@ export class IncrementalClientLogWatcher implements IGameLogWatcher {
     try {
       const buffer = Buffer.alloc(length);
       const { bytesRead } = await handle.read(buffer, 0, length, offset);
-      const chunk = buffer.subarray(0, bytesRead).toString('utf8');
+      const rawChunk = buffer.subarray(0, bytesRead).toString('utf8');
+      const chunk = isBootstrap ? rawChunk : this.remainder + rawChunk;
+      const lines = chunk.split(/\r?\n/);
+      if (!isBootstrap) {
+        // Retain any unterminated trailing fragment for the next incremental poll tick.
+        this.remainder = lines.pop() ?? '';
+        // Cap remainder against pathologically long non-newline bursts.
+        if (this.remainder.length > 64 * 1024) {
+          this.remainder = '';
+        }
+      }
       let latestBootstrapZone: GameLogEvent | null = null;
-      for (const line of chunk.split(/\r?\n/)) {
+      // Preserve the latest level-up per character name so a party member's line in the
+      // trailing 128 KB cannot overwrite the player's own level-up before party filtering.
+      const latestBootstrapLevelUpByChar = new Map<string, GameLogEvent>();
+      for (const line of lines) {
         const parsed = parseClientLogLine(line);
         if (!parsed) continue;
         if (isBootstrap) {
           if (parsed.type === 'zone-entered') {
             latestBootstrapZone = parsed;
+          } else if (parsed.type === 'level-up') {
+            const key = parsed.characterName.toLowerCase();
+            latestBootstrapLevelUpByChar.delete(key);
+            latestBootstrapLevelUpByChar.set(key, parsed);
           }
           continue;
         }
@@ -192,6 +229,9 @@ export class IncrementalClientLogWatcher implements IGameLogWatcher {
       }
       if (latestBootstrapZone) {
         this.emit(latestBootstrapZone);
+      }
+      for (const levelUp of latestBootstrapLevelUpByChar.values()) {
+        this.emit(levelUp);
       }
     } finally {
       await handle.close();

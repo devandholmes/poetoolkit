@@ -50,4 +50,6 @@ export function runZeroFrictionStartupAutomation(
       );
     });
   }
+
+  void ctx.services.pob.runStartupMaintenance();
 }

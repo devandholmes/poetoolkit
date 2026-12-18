@@ -26,7 +26,8 @@ export type DebugLogScope =
   | 'STASH'
   | 'SQLITE'
   | 'UPDATER'
-  | 'GAMELOG';
+  | 'GAMELOG'
+  | 'POB';
 
 /** One structured log entry, as stored in the ring buffer and passed to sinks. */
 export interface DebugLogEntry {

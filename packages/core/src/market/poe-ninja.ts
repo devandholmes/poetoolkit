@@ -16,6 +16,12 @@ export interface FetchResponseLike {
   json(): Promise<unknown>;
   /** Reads the body as text. */
   text(): Promise<string>;
+  /** Optional binary body reader used for verified archive downloads (for example PoB runtime updates). */
+  arrayBuffer?(): Promise<ArrayBuffer>;
+  /** Optional streaming body, used to write large downloads to disk without buffering them. */
+  body?: ReadableStream<Uint8Array> | null;
+  /** Final URL after redirects, when the client reports it. */
+  url?: string;
 }
 
 /** Minimal `fetch` signature injected into every network service in `@poetoolkit/core`. */
@@ -25,6 +31,8 @@ export type FetchLike = (
     method?: string;
     headers?: Record<string, string>;
     body?: string;
+    /** Aborts the request (timeouts, cancellation). */
+    signal?: AbortSignal;
   },
 ) => Promise<FetchResponseLike>;
 

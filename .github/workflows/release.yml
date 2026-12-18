@@ -45,6 +45,8 @@ jobs:
         run: npm run smoke
 
       - name: Package standalone executable & SHA-256 checksums
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/build-release.mjs --target=${{ matrix.target }} --skip-ci
 
       - name: Upload packaged release binaries

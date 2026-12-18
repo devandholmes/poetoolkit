@@ -269,6 +269,11 @@ export interface IInputHookAdapter {
     mode: 'chat-command' | 'search-paste',
     options?: { forceDispatch?: boolean },
   ): Promise<{ ok: boolean; error?: string }>;
+  /**
+   * Returns `true` while the adapter is temporarily manipulating the system clipboard for a
+   * synthetic item capture or search paste, so passive clipboard observers ignore transient changes.
+   */
+  isSyntheticClipboardActive?(): boolean;
   /** Unregisters every hotkey and stops the driver. */
   dispose(): void;
 }
@@ -279,6 +284,7 @@ export interface IInputHookAdapter {
  * - `zone-entered` — the player entered `zoneName` (towns, hideouts, maps).
  * - `vendor-interaction` — dialogue with an NPC vendor (`npcName`) started.
  * - `whisper` — a whisper was sent (`to`) or received (`from`).
+ * - `level-up` — the player's character reached a new level (`characterName`, `className`, `level`).
  * - `log-attached` — the watcher started tailing `path`.
  * - `log-error` — the log could not be read.
  */
@@ -286,6 +292,18 @@ export type GameLogEvent =
   | { type: 'zone-entered'; zoneName: string; timestamp: string }
   | { type: 'vendor-interaction'; npcName: string; timestamp: string }
   | { type: 'whisper'; direction: 'from' | 'to'; player: string; message: string; timestamp: string }
+  | {
+      type: 'level-up';
+      characterName: string;
+      className: string;
+      level: number;
+      timestamp: string;
+      /**
+       * Set by the host: `false` when the line is a party member's level-up (Client.txt logs those
+       * too), `true` for the player's own character, absent when not determined.
+       */
+      isOwnCharacter?: boolean;
+    }
   | { type: 'log-attached'; path: string }
   | { type: 'log-error'; message: string };
 
@@ -364,6 +382,8 @@ export interface IPlatformPaths {
   getLootFilterDirectory(): string;
   /** Path of PoE 2's `poe2_production_Config.ini` (used for league/account detection). */
   getGameConfigPath(): string;
+  /** Directory watched live by PoE 2's native in-game Build Planner for `.build` JSON files. */
+  getBuildPlannerDirectory(): string;
 }
 
 /** Bundle of platform adapters returned by {@link createNativeOSBridge}. */

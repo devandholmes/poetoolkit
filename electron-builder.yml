@@ -30,10 +30,23 @@ files:
     to: node_modules/node-gyp-build
   - from: ../../node_modules/throttle-debounce
     to: node_modules/throttle-debounce
+  - from: ../../node_modules/rainsi-lua
+    to: node_modules/rainsi-lua
+    filter:
+      - package.json
+      - wasm/lua-5.2.4.wasm
+# extraResources paths resolve from the repository root (not directories.app). The PoB snapshot is
+# generated from resources/pob-fallback.lock.json by scripts/build-release.mjs before packaging.
+extraResources:
+  - from: resources/pob-fallback.zip
+    to: pob-fallback/pob-fallback.zip
+  - from: resources/pob-fallback-meta.json
+    to: pob-fallback/pob-fallback-meta.json
 asarUnpack:
   - "**/*.node"
   - "node_modules/electron-overlay-window/prebuilds/**/*"
   - "node_modules/uiohook-napi/prebuilds/**/*"
+  - "node_modules/rainsi-lua/wasm/lua-5.2.4.wasm"
   - "assets/**/*"
 publish:
   provider: github

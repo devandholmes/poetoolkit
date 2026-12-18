@@ -18,7 +18,12 @@ describe('plugins:* IPC handlers', () => {
 
   it('lists plugin snapshots', async () => {
     const plugins = await invokeIpc<Array<{ manifest: { id: string } }>>('plugins:list');
-    expect(plugins.map((p) => p.manifest.id)).toEqual(['price-check', 'regex-builder', 'item-lookup']);
+    expect(plugins.map((p) => p.manifest.id)).toEqual([
+      'price-check',
+      'regex-builder',
+      'item-lookup',
+      'pob',
+    ]);
   });
 
   it('toggles a plugin, persists it, and refreshes hotkeys and the tray', async () => {

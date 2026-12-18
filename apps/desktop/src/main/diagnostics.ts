@@ -8,6 +8,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { app, type BrowserWindow } from 'electron';
+import { BUILTIN_PLUGINS } from '@poetoolkit/core';
 import { resolveAppVersion } from './app-info.js';
 import type { MainContext } from './context.js';
 
@@ -41,6 +42,7 @@ export function runScreenshotCapture(
       { id: 'price-check' as const, label: 'Price Check' },
       { id: 'regex-builder' as const, label: 'Regex' },
       { id: 'item-lookup' as const, label: 'Wiki & Guides' },
+      { id: 'pob' as const, label: 'PoB' },
       { id: 'settings' as const, label: 'Settings' },
     ];
     await new Promise((r) => setTimeout(r, 1100));
@@ -109,7 +111,7 @@ export function runSmokeTest(
         `);
         const persisted = settings.get().plugins;
         const allPassed =
-          e2eResult.initialCount === 3 &&
+          e2eResult.initialCount === BUILTIN_PLUGINS.length &&
           e2eResult.disabledOk &&
           e2eResult.updatedOk &&
           e2eResult.resetOk &&

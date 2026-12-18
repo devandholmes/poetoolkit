@@ -27,10 +27,17 @@ export type PluginCategory = 'market' | 'search' | 'knowledge' | 'utility';
  * - `clipboard` — reads or writes the system clipboard (item capture, regex paste).
  * - `trade-api` — calls the official GGG Trade2 / public stash APIs.
  * - `wiki-api` — calls the poe2wiki.net MediaWiki API.
- * - `game-log` — consumes `Client.txt` events (zone changes, NPC dialogue, whispers).
+ * - `game-log` — consumes `Client.txt` events (zone changes, NPC dialogue, whispers, level-ups).
  * - `overlay-hud` — renders click-through widgets over the game in HUD mode.
+ * - `pob-runtime` — runs upstream `PathOfBuilding-PoE2` Lua math & `TreeData` in an isolated worker and checks GitHub/`pobb.in`.
  */
-export type PluginPermission = 'clipboard' | 'trade-api' | 'wiki-api' | 'game-log' | 'overlay-hud';
+export type PluginPermission =
+  | 'clipboard'
+  | 'trade-api'
+  | 'wiki-api'
+  | 'game-log'
+  | 'overlay-hud'
+  | 'pob-runtime';
 
 /**
  * Lifecycle state of a registered plugin.
@@ -57,7 +64,27 @@ export type PluginLifecycleStatus = 'registered' | 'initialized' | 'enabled' | '
  * tables ({@link DEFAULT_PANEL_LAYOUTS}, {@link PANEL_SIZE_LIMITS}) are all derived from it, so
  * adding an ID here makes the compiler point at every table that needs an entry.
  */
-export type BuiltinPluginId = 'price-check' | 'regex-builder' | 'item-lookup';
+export type BuiltinPluginId = 'price-check' | 'regex-builder' | 'item-lookup' | 'pob';
+
+/**
+ * Additional rebindable hotkey owned by a plugin besides its primary
+ * {@link PluginManifest.hotkeyAction} (for example a dedicated overlay toggle).
+ */
+export interface PluginSecondaryHotkey {
+  /** Logical action key in {@link HotkeyConfigSchema}. */
+  action: PluginHotkeyAction;
+  /** Default accelerator; must match {@link HotkeyConfigSchema}. */
+  defaultHotkey: string;
+  /** Label shown in Settings → Hotkeys. */
+  label: string;
+  /** Optional label shown in the system-tray menu (omitted from tray when absent). */
+  trayLabel?: string;
+  /**
+   * When `true`, the hotkey toggles the plugin's full-viewport overlay surface (the renderer
+   * descriptor's `FullViewportOverlayComponent`) instead of opening its panel.
+   */
+  opensFullViewportOverlay?: boolean;
+}
 
 /**
  * Hotkey action a plugin may own via {@link PluginManifest.hotkeyAction}.
@@ -119,6 +146,11 @@ export interface PluginManifest {
    */
   trayLabel?: string;
   /**
+   * Optional additional rebindable hotkeys owned by this plugin (unregistered automatically
+   * whenever the plugin is disabled).
+   */
+  secondaryHotkeys?: PluginSecondaryHotkey[];
+  /**
    * `Client.txt` events that open this plugin's panel over the game automatically, as its hotkey
    * would. Requires `hotkeyAction`. See {@link PluginAutoOpenTrigger} for when a trigger fires.
    */
@@ -138,7 +170,7 @@ export interface PluginManifest {
  * `Client.txt` event types a {@link PluginAutoOpenTrigger} can react to (the `type` of a
  * `GameLogEvent` from `@poetoolkit/native-os`).
  */
-export type PluginAutoOpenEventType = 'zone-entered' | 'vendor-interaction' | 'whisper';
+export type PluginAutoOpenEventType = 'zone-entered' | 'vendor-interaction' | 'whisper' | 'level-up';
 
 /**
  * Declares that a `Client.txt` event opens the plugin's panel, listed in

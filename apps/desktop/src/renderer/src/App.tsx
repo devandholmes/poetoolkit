@@ -13,10 +13,31 @@ import { FloatingOverlayCard } from './components/FloatingOverlayCard.js';
 import { SettingsPanel } from './components/SettingsPanel.js';
 import { PluginErrorBoundary } from './components/PluginErrorBoundary.js';
 import { RENDERER_PLUGINS } from './plugins/index.js';
+import { EnabledRendererPluginsContext } from './plugins/context.js';
 import { cn } from './lib/utils.js';
 import appLogoSvg from './assets/icon.svg';
 
 export function App() {
+  const plugins = useToolkitStore((s) => s.plugins);
+  const enabledPlugins = useMemo(() => selectEnabledRendererPlugins(plugins), [plugins]);
+  return (
+    <EnabledRendererPluginsContext.Provider value={enabledPlugins}>
+      <AppShell enabledPlugins={enabledPlugins} />
+    </EnabledRendererPluginsContext.Provider>
+  );
+}
+
+function selectEnabledRendererPlugins(
+  plugins: ReadonlyArray<{ manifest: { id: string }; enabled: boolean }>,
+): typeof RENDERER_PLUGINS {
+  if (plugins.length === 0) return RENDERER_PLUGINS;
+  return RENDERER_PLUGINS.filter((desc) => {
+    const snap = plugins.find((p) => p.manifest.id === desc.id);
+    return snap ? snap.enabled : true;
+  });
+}
+
+function AppShell({ enabledPlugins }: { enabledPlugins: typeof RENDERER_PLUGINS }) {
   const {
     initialized,
     appVersion,
@@ -28,12 +49,14 @@ export function App() {
     availableLeagues,
     currentZone,
     stashCalibrating,
+    fullViewportOverlayPluginId,
     updateState,
     toast,
     initialize,
     setActiveTab,
     setPluginEnabled,
     setStashCalibrating,
+    setFullViewportOverlay,
     updateSettings,
     dismissOverlayToGame,
   } = useToolkitStore();
@@ -46,6 +69,13 @@ export function App() {
   useEffect(() => {
     const onKeyDown = (ev: KeyboardEvent) => {
       if (ev.key === 'Escape') {
+        if (fullViewportOverlayPluginId) {
+          setFullViewportOverlay(null);
+          if (overlayStatus.gameAttached && overlayStatus.mode === 'interactive') {
+            void dismissOverlayToGame();
+          }
+          return;
+        }
         if (stashCalibrating) {
           setStashCalibrating(false);
           return;
@@ -58,20 +88,14 @@ export function App() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
+    fullViewportOverlayPluginId,
     stashCalibrating,
     overlayStatus.gameAttached,
     overlayStatus.mode,
+    setFullViewportOverlay,
     setStashCalibrating,
     dismissOverlayToGame,
   ]);
-
-  const enabledPlugins = useMemo(() => {
-    if (plugins.length === 0) return RENDERER_PLUGINS;
-    return RENDERER_PLUGINS.filter((desc) => {
-      const snap = plugins.find((p) => p.manifest.id === desc.id);
-      return snap ? snap.enabled : true;
-    });
-  }, [plugins]);
 
   // Calibration is owned by the enabled plugin that declares a calibration overlay (the regex
   // plugin's Stash Rail calibrator); when none is enabled, calibration ends.
@@ -80,6 +104,20 @@ export function App() {
   useEffect(() => {
     if (stashCalibrating && !CalibrationOverlay) setStashCalibrating(false);
   }, [stashCalibrating, CalibrationOverlay, setStashCalibrating]);
+
+  // Full-viewport overlay owned by the plugin named in the store (e.g. the PoB passive tree);
+  // it closes automatically when that plugin is disabled or has no such surface.
+  const fullOverlayPlugin =
+    (fullViewportOverlayPluginId &&
+      enabledPlugins.find(
+        (desc) => desc.id === fullViewportOverlayPluginId && desc.FullViewportOverlayComponent,
+      )) ||
+    null;
+  const FullViewportOverlay = fullOverlayPlugin?.FullViewportOverlayComponent ?? null;
+  const fullOverlayOpen = Boolean(fullOverlayPlugin && FullViewportOverlay);
+  useEffect(() => {
+    if (fullViewportOverlayPluginId && !fullOverlayOpen) setFullViewportOverlay(null);
+  }, [fullViewportOverlayPluginId, fullOverlayOpen, setFullViewportOverlay]);
 
   const activePlugin = enabledPlugins.find((p) => p.id === activeTab) ?? null;
 
@@ -152,11 +190,19 @@ export function App() {
     return (
       <div
         onClick={() => {
-          if (!stashCalibrating) void dismissOverlayToGame();
+          if (!stashCalibrating && !fullOverlayOpen) void dismissOverlayToGame();
         }}
         className="relative h-full w-full bg-transparent"
       >
-        {stashCalibrating && calibrationPlugin && CalibrationOverlay ? (
+        {fullOverlayOpen && fullOverlayPlugin && FullViewportOverlay ? (
+          <PluginErrorBoundary
+            pluginId={fullOverlayPlugin.id}
+            pluginName={fullOverlayPlugin.overlayTitle}
+            onDisablePlugin={(id) => void setPluginEnabled(id, false)}
+          >
+            <FullViewportOverlay />
+          </PluginErrorBoundary>
+        ) : stashCalibrating && calibrationPlugin && CalibrationOverlay ? (
           <PluginErrorBoundary
             pluginId={calibrationPlugin.id}
             pluginName={calibrationPlugin.overlayTitle}
@@ -187,6 +233,7 @@ export function App() {
                 title={activePlugin.overlayTitle}
               >
                 <PluginErrorBoundary
+                  key={activePlugin.id}
                   pluginId={activePlugin.id}
                   pluginName={activePlugin.overlayTitle}
                   onDisablePlugin={(id) => void setPluginEnabled(id, false)}
@@ -413,6 +460,16 @@ export function App() {
             onDisablePlugin={(id) => void setPluginEnabled(id, false)}
           >
             <CalibrationOverlay />
+          </PluginErrorBoundary>
+        )}
+
+        {fullOverlayOpen && fullOverlayPlugin && FullViewportOverlay && (
+          <PluginErrorBoundary
+            pluginId={fullOverlayPlugin.id}
+            pluginName={fullOverlayPlugin.overlayTitle}
+            onDisablePlugin={(id) => void setPluginEnabled(id, false)}
+          >
+            <FullViewportOverlay />
           </PluginErrorBoundary>
         )}
       </div>

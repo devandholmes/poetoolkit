@@ -25,6 +25,7 @@ import {
 import type { TradeSearchWithEstimateResult } from '../../../main/ipc-contract.js';
 import { useToolkitStore } from '../store/useToolkitStore.js';
 import { cn, formatRelativeTime, getRarityStyles } from '../lib/utils.js';
+import { PluginItemInsights } from './PluginItemInsights.js';
 
 interface PriceCheckPanelProps {
   /** Compact floating popover mode used directly over Path of Exile 2 */
@@ -460,6 +461,12 @@ export function PriceCheckPanel({ compactOverlay = false }: PriceCheckPanelProps
 
   const rarityStyle = item ? getRarityStyles(item.rarity) : getRarityStyles('Normal');
 
+  // Other plugins (e.g. PoB upgrade deltas) contribute insights about this item through their
+  // own ItemInsightComponent, isolated in their own error boundaries.
+  const itemInsights = item?.rawText ? (
+    <PluginItemInsights rawItemText={item.rawText} hostPluginId="price-check" />
+  ) : null;
+
   // ---- COMPACT FLOATING OVERLAY CONTENT (lives inside draggable/resizable FloatingOverlayCard) ----
   if (compactOverlay) {
     return (
@@ -558,6 +565,8 @@ export function PriceCheckPanel({ compactOverlay = false }: PriceCheckPanelProps
                 }
               />
             )}
+
+            {itemInsights}
 
             {/* Quick Base / Online toggles */}
             <div className="flex items-center justify-between px-1 text-[11px] text-zinc-400">
@@ -778,7 +787,9 @@ export function PriceCheckPanel({ compactOverlay = false }: PriceCheckPanelProps
           </p>
         </div>
       ) : (
-        <div className="grid min-h-0 flex-1 grid-cols-12 gap-3">
+        <>
+          {itemInsights}
+          <div className="grid min-h-0 flex-1 grid-cols-12 gap-3">
           {/* Left: Parsed Item & Mod Filter Selector */}
           <div className="col-span-6 flex min-h-0 flex-col overflow-hidden rounded-xl border border-zinc-800/90 bg-obsidian-900/80">
             <div className={cn('border-b px-3.5 py-2.5', rarityStyle.border, rarityStyle.bg)}>
@@ -991,6 +1002,7 @@ export function PriceCheckPanel({ compactOverlay = false }: PriceCheckPanelProps
             </div>
           </div>
         </div>
+        </>
       )}
     </div>
   );

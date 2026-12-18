@@ -36,6 +36,8 @@ describe('registerHotkeys', () => {
     expect(bindings).toEqual([
       { action: 'priceCheck', accelerator: 'Ctrl+D', requireGameFocus: false },
       { action: 'itemLookup', accelerator: 'Ctrl+K', requireGameFocus: false },
+      { action: 'pobPanel', accelerator: 'Ctrl+B', requireGameFocus: false },
+      { action: 'pobTreeOverlay', accelerator: 'Ctrl+Shift+T', requireGameFocus: false },
       { action: 'toggleOverlayMode', accelerator: 'Shift+F9', requireGameFocus: false },
       { action: 'openSettings', accelerator: 'Shift+F10', requireGameFocus: false },
     ]);
@@ -120,5 +122,16 @@ describe('handleHotkeyAction', () => {
       { action: 'priceCheck', toastMessage: 'Hover an item in Path of Exile 2 before pressing Ctrl+D.' },
     ]);
     expect(t.overlayStatus.mode).toBe('hud-passthrough');
+  });
+
+  it('toggles the PoB translucent passive tree overlay via secondary hotkey', async () => {
+    await setup({ overlay: { gameAttached: true, mode: 'hud-passthrough' } });
+    await handleHotkeyAction(t.ctx, 'pobTreeOverlay');
+    expect(triggered()[0]).toMatchObject({
+      action: 'pobTreeOverlay',
+      activeModule: 'pob',
+      openFullViewportOverlay: true,
+    });
+    expect(t.overlayStatus.mode).toBe('interactive');
   });
 });

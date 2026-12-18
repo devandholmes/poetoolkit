@@ -18,6 +18,7 @@ npm run test:coverage
 npm run typecheck
 npm run smoke       # Headless Windows Electron runtime check (SQLite + 0 renderer errors)
 npm run icons       # Compile assets/icon.svg -> .ico, .icns, .png, and renderer SVG
+npm run pob:bundle  # Build the bundled PoB runtime from resources/pob-fallback.lock.json (generated, not committed)
 npm run dist:check  # Dry-run release plan check
 npm run dist:win    # Build Windows NSIS Setup + Portable .exe + release/SHA256SUMS.txt
 npm run dev         # Interactive Electron + Vite HMR (dev action logs auto-enabled)

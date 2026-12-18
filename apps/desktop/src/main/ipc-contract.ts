@@ -17,6 +17,17 @@ import type {
   PanelLayoutConfig,
   ParsedItem,
   PluginRuntimeSnapshot,
+  PobAttributeChoice,
+  PobBuildDocument,
+  PobBuildSnapshotRecord,
+  PobCalculationSummary,
+  PobItemDeltaResult,
+  PobNodeDeltaResult,
+  PobPassiveTreeEdit,
+  PobRuntimeStatus,
+  PobSavedBuildMeta,
+  PobTreeArtReport,
+  PobTreeGraph,
   PoE2BaseItemEntry,
   RateLimitSnapshot,
   SavedRegexPreset,
@@ -40,7 +51,223 @@ import type {
   LogicalHotkeyAction,
   OverlayMode,
   OverlayStatus,
+  StoredPobBuildRecord,
 } from '@poetoolkit/native-os';
+
+/** Last character level-up detected from `Client.txt`. */
+export interface CharacterLevelState {
+  /** Character name from the log line. */
+  characterName: string;
+  /** Character class or ascendancy name from the log line. */
+  className: string;
+  /** New character level reached. */
+  level: number;
+  /** Timestamp (epoch ms) when the level-up event was observed. */
+  updatedAtMs: number;
+}
+
+/** Payload broadcast when the active PoB build or build list changes (`event:pobActiveBuildChanged`). */
+export interface PobActiveBuildChangedPayload {
+  /** Currently active build document, or `null` when no builds exist. */
+  build: PobBuildDocument | null;
+  /** Latest calculation summary for the active build, if available. */
+  summary: PobCalculationSummary | null;
+  /** Updated saved-build list. */
+  builds: PobSavedBuildMeta[];
+}
+
+/** Result returned by build-mutating PoB operations (`pob:createBuild`, `pob:saveBuild`, etc.). */
+export interface PobBuildMutationResult {
+  /** Updated build document. */
+  doc: PobBuildDocument;
+  /** Fresh or cached calculation summary, or `null` if runtime is unavailable. */
+  summary: PobCalculationSummary | null;
+  /** Updated list of all saved builds. */
+  builds: PobSavedBuildMeta[];
+  /** Optional non-fatal notices (e.g. calculation deferred while runtime boots). */
+  warnings?: string[];
+  /**
+   * `true` when the build was saved but its recalculation runs in the background: `summary` is the
+   * previous (possibly stale) summary, and the fresh one arrives via `event:pobActiveBuildChanged`.
+   */
+  summaryPending?: boolean;
+}
+
+/** Result of exporting a PoB 2 build to share code, XML, `pobb.in`, or `.build` JSON (`pob:exportBuild`). */
+export interface PobBuildExportResult {
+  /** Format produced. */
+  format: 'code' | 'xml' | 'pobbin' | 'ingame-json';
+  /** Share code, formatted `<PathOfBuilding2>` XML, `pobb.in` link, or `.build` JSON string. */
+  payload: string;
+  /** Optional public URL when `format === 'pobbin'`. */
+  url?: string;
+  /** Suggested sanitized `.build` filename when `format === 'ingame-json'`. */
+  suggestedFilename?: string;
+  /** Non-fatal export warnings (e.g. skipped meta gems or unmapped IDs). */
+  warnings?: string[];
+}
+
+/** Parameters for syncing a build (single stage, all stages, or a snapshot) to PoE 2's `BuildPlanner` folder. */
+export interface PobSyncToBuildPlannerRequest {
+  /** ID of the saved build to sync. */
+  buildId: string;
+  /** When `true`, writes one `.build` file per stage/spec (`<BuildName> - <Stage>.build`). */
+  allSpecs?: boolean;
+  /** Optional 0-based stage/spec index when exporting a single specific stage. */
+  specIndex?: number;
+  /** Optional progression snapshot ID to export directly as `<BuildName> - <Snapshot>.build`. */
+  snapshotId?: string;
+  /** Optional author attribution stamped into the `.build` file(s). */
+  author?: string;
+}
+
+/** Metadata of one `.build` file written to PoE 2's `BuildPlanner` folder. */
+export interface PobSyncedBuildPlannerFile {
+  /** Sanitized `.build` filename. */
+  filename: string;
+  /** Absolute file path written on disk. */
+  filePath: string;
+  /** Stage or snapshot title represented by this file. */
+  stageTitle: string;
+  /** Zero-based stage/spec index (`-1` for a snapshot). */
+  specIndex: number;
+  /** UTF-8 bytes written. */
+  bytesWritten: number;
+  /** Mapped entity counts for user feedback. */
+  counts: {
+    /** Number of passive nodes exported. */
+    passives: number;
+    /** Number of active skills exported. */
+    skills: number;
+    /** Number of equipment slots exported. */
+    inventorySlots: number;
+  };
+}
+
+/** Result of `pob:syncToBuildPlanner`. */
+export interface PobSyncToBuildPlannerResult {
+  /** Whether sync succeeded. */
+  ok: boolean;
+  /** Target `BuildPlanner` directory written into. */
+  targetDir: string;
+  /** Every `.build` file written atomically. */
+  files: PobSyncedBuildPlannerFile[];
+  /** Non-fatal warnings collected across all synced files. */
+  warnings: string[];
+}
+
+/** Resolved PoE 2 `BuildPlanner` directory info returned by `pob:getBuildPlannerDir`. */
+export interface PobBuildPlannerDirInfo {
+  /** Effective directory currently used for `.build` sync. */
+  resolvedDir: string;
+  /** Platform default `BuildPlanner` directory. */
+  defaultDir: string;
+  /** `true` when the user configured a custom override path. */
+  isCustom: boolean;
+}
+
+/** Parameters for creating a blank PoB 2 build (`pob:createBuild`). */
+export interface PobCreateBuildRequest {
+  /** Optional display name. */
+  name?: string;
+  /** PoE 2 base class name (e.g. `Ranger`, `Sorceress`). */
+  className?: string;
+  /** Optional ascendancy name. */
+  ascendancyName?: string;
+  /** Numeric upstream class ID. */
+  classId?: number;
+  /** Initial character level (1–100). */
+  level?: number;
+  /** Passive tree version override. */
+  treeVersion?: string;
+  /** Optional starting passive node ID to pre-allocate. */
+  startNodeId?: number;
+  /** Whether to immediately mark this build active (default `true`). */
+  activate?: boolean;
+}
+
+/** Parameters for importing a PoB 2 build (`pob:importBuild`). */
+export interface PobImportBuildRequest {
+  /** Input format (`code`, `xml`, `pobbin`, or `ingame-json`; auto-detected when unambiguous). */
+  mode: 'code' | 'xml' | 'pobbin' | 'ingame-json';
+  /** PoB share code, raw XML document, `pobb.in` share URL, or PoE 2 `.build` JSON text. */
+  input: string;
+  /** Optional local build name override. */
+  name?: string;
+  /** Whether to activate the imported build immediately (default `true`). */
+  activate?: boolean;
+}
+
+/** Parameters for exporting a PoB 2 build (`pob:exportBuild`). */
+export interface PobExportBuildRequest {
+  /** ID of the saved build to export. */
+  buildId: string;
+  /** Target export format (`code`, `xml`, `pobbin`, or `ingame-json`). */
+  format: 'code' | 'xml' | 'pobbin' | 'ingame-json';
+  /** Optional 0-based stage/spec index when `format === 'ingame-json'`. */
+  specIndex?: number;
+}
+
+/** Result of deleting a saved PoB 2 build (`pob:deleteBuild`). */
+export interface PobDeleteBuildResult {
+  /** Remaining saved builds. */
+  builds: PobSavedBuildMeta[];
+  /** Newly active build document, or `null` when no builds remain. */
+  activeBuild: PobBuildDocument | null;
+  /** Cached summary of the newly active build, or `null`. */
+  activeSummary: PobCalculationSummary | null;
+}
+
+/** Parameters for equipping an item into a PoB 2 build slot (`pob:equipItem`). */
+export interface PobEquipItemRequest {
+  /** Target build ID (defaults to active build). */
+  buildId?: string;
+  /** Target PoB equipment slot (e.g. `Weapon 1`, `Ring 1`). */
+  slot: string;
+  /** Raw clipboard item text or clean PoB item text. */
+  rawOrPobItemText: string;
+  /** Optional item display name override. */
+  name?: string;
+  /** Optional base type override. */
+  baseType?: string;
+  /** Optional rarity override. */
+  rarity?: string;
+  /** Optional item class override. */
+  itemClass?: string;
+}
+
+/** Parameters for updating passive tree allocations and metadata (`pob:updatePassives`). */
+export interface PobUpdatePassivesRequest {
+  /** Target build ID (defaults to active build). */
+  buildId?: string;
+  /** 0-based tree spec index (defaults to `doc.activeSpecIndex`). */
+  specIndex?: number;
+  /**
+   * Incremental edit applied to the latest saved spec in Main. Prefer this over the whole-array
+   * fields below for interactive tree clicks: edits compose, so rapid clicks are never lost.
+   */
+  edit?: PobPassiveTreeEdit;
+  /** Allocated passive node IDs (replaces the whole list). */
+  allocatedNodes?: number[];
+  /** Ordered planned passive node IDs for leveling guidance. */
+  plannedNodes?: number[];
+  /** PoE 2 Weapon Set I passive node IDs. */
+  weaponSet1Nodes?: number[];
+  /** PoE 2 Weapon Set II passive node IDs. */
+  weaponSet2Nodes?: number[];
+  /** Attribute travel node choices (`nodeId -> str | dex | int`). */
+  attributeChoices?: Record<string, PobAttributeChoice>;
+  /** Optional class ID update. */
+  classId?: number;
+  /** Optional ascendancy ID update. */
+  ascendClassId?: number;
+  /** Optional class name update. */
+  className?: string;
+  /** Optional ascendancy name update. */
+  ascendancyName?: string;
+  /** Optional character level update. */
+  level?: number;
+}
 
 /** Result of parsing (or capturing) one PoE 2 item, enriched with prices and links. */
 export interface ParsedItemResponse {
@@ -92,8 +319,16 @@ export interface InitialAppState {
   installedBrowsers: InstalledBrowser[];
   /** Latest zone from `Client.txt`, or `null` before the first zone change. */
   currentZone: string | null;
+  /** Latest character level-up from `Client.txt`, or `null` before the first level-up event. */
+  characterLevel: CharacterLevelState | null;
   /** Cached public stash snapshot, if one was synced or imported. */
   stashSnapshot: StashSyncSnapshot | null;
+  /** Path of Building (PoE 2) runtime and auto-updater status. */
+  pobRuntimeStatus: PobRuntimeStatus;
+  /** Saved Path of Building (PoE 2) builds metadata list. */
+  pobBuilds: PobSavedBuildMeta[];
+  /** Currently active Path of Building (PoE 2) build, or `null` when none exist. */
+  pobActiveBuild: StoredPobBuildRecord | null;
   /** Auto-updater state. */
   updateState: UpdateState;
   /** SQLite cache statistics. */
@@ -148,6 +383,11 @@ export interface HotkeyTriggeredEvent {
   anchorPoint?: AnchorPoint;
   /** Message to show as a toast instead of opening a module (for example "plugin disabled"). */
   toastMessage?: string;
+  /**
+   * When `true`, toggles the full-viewport overlay of the plugin named by `activeModule` (declared
+   * via `secondaryHotkeys[].opensFullViewportOverlay` in its manifest).
+   */
+  openFullViewportOverlay?: boolean;
 }
 
 /** Payload of `event:leagueSync` after league detection or a league list refresh. */
@@ -385,6 +625,99 @@ export interface PoeToolkitDesktopApi {
   /** Opens a file picker for `Client.txt`. IPC: `system:pickClientLogFile`. */
   pickClientLogFile(): Promise<string | null>;
 
+  /** Returns the active Path of Building (PoE 2) runtime & updater status. IPC: `pob:getRuntimeStatus`. */
+  pobGetRuntimeStatus(): Promise<PobRuntimeStatus>;
+  /** Checks GitHub Releases for a newer upstream `PathOfBuilding-PoE2` tag. IPC: `pob:checkRuntimeUpdate`. */
+  pobCheckRuntimeUpdate(): Promise<PobRuntimeStatus>;
+  /** Downloads, smoke-tests, and atomically activates the latest PoB runtime. IPC: `pob:installRuntimeUpdate`. */
+  pobInstallRuntimeUpdate(): Promise<PobRuntimeStatus>;
+  /** Switches the active PoB runtime back to a previously installed version. IPC: `pob:rollbackRuntime`. */
+  pobRollbackRuntime(version: string): Promise<PobRuntimeStatus>;
+  /** Lists metadata for all saved PoB 2 builds. IPC: `pob:listBuilds`. */
+  pobListBuilds(): Promise<PobSavedBuildMeta[]>;
+  /** Loads a saved PoB 2 build by ID. IPC: `pob:getBuild`. */
+  pobGetBuild(id: string): Promise<StoredPobBuildRecord | null>;
+  /** Loads the active PoB 2 build. IPC: `pob:getActiveBuild`. */
+  pobGetActiveBuild(): Promise<StoredPobBuildRecord | null>;
+  /** Creates and saves a fresh PoB 2 build. IPC: `pob:createBuild`. */
+  pobCreateBuild(params?: PobCreateBuildRequest): Promise<PobBuildMutationResult>;
+  /** Validates, saves, and optionally recalculates a PoB 2 build document. IPC: `pob:saveBuild`. */
+  pobSaveBuild(
+    doc: PobBuildDocument,
+    options?: { setActive?: boolean; recalculate?: boolean },
+  ): Promise<PobBuildMutationResult>;
+  /** Clones an existing saved PoB 2 build. IPC: `pob:cloneBuild`. */
+  pobCloneBuild(id: string, newName?: string): Promise<PobBuildMutationResult>;
+  /** Deletes a saved PoB 2 build and all its snapshots. IPC: `pob:deleteBuild`. */
+  pobDeleteBuild(id: string): Promise<PobDeleteBuildResult>;
+  /** Marks a saved PoB 2 build as the active build. IPC: `pob:setActiveBuild`. */
+  pobSetActiveBuild(id: string): Promise<PobBuildMutationResult>;
+  /** Imports a PoB 2 build from a share code, XML, or `pobb.in` link. IPC: `pob:importBuild`. */
+  pobImportBuild(params: PobImportBuildRequest): Promise<PobBuildMutationResult>;
+  /** Opens a file picker to import a `.xml` PoB 2 build file. IPC: `pob:importBuildFile`. */
+  pobImportBuildFile(): Promise<PobBuildMutationResult | null>;
+  /** Exports a saved PoB 2 build as a share code, XML, or `pobb.in` URL. IPC: `pob:exportBuild`. */
+  pobExportBuild(params: PobExportBuildRequest): Promise<PobBuildExportResult>;
+  /** Opens a save dialog to export a saved PoB 2 build as a `.xml` file. IPC: `pob:exportBuildFile`. */
+  pobExportBuildFile(
+    buildId: string,
+  ): Promise<{ ok: boolean; cancelled?: boolean; filePath?: string; error?: string }>;
+  /** Saves a frozen progression snapshot for a PoB 2 build. IPC: `pob:saveSnapshot`. */
+  pobSaveSnapshot(buildId: string, label?: string): Promise<PobBuildSnapshotRecord>;
+  /** Lists progression snapshots of a PoB 2 build. IPC: `pob:listSnapshots`. */
+  pobListSnapshots(buildId: string): Promise<PobBuildSnapshotRecord[]>;
+  /** Restores a frozen snapshot back onto its build and recalculates. IPC: `pob:restoreSnapshot`. */
+  pobRestoreSnapshot(buildId: string, snapshotId: string): Promise<PobBuildMutationResult>;
+  /** Deletes a build progression snapshot. IPC: `pob:deleteSnapshot`. */
+  pobDeleteSnapshot(snapshotId: string): Promise<void>;
+  /** Runs upstream Lua calculations for a build (defaults to active). IPC: `pob:calculateBuild`. */
+  pobCalculateBuild(buildId?: string): Promise<{ buildId: string; summary: PobCalculationSummary }>;
+  /** Equips an item into a PoB 2 build slot and recalculates. IPC: `pob:equipItem`. */
+  pobEquipItem(params: PobEquipItemRequest): Promise<PobBuildMutationResult>;
+  /** Reads the OS clipboard item, infers its PoE 2 slot, and equips it onto the active build. IPC: `pob:equipClipboardItem`. */
+  pobEquipClipboardItem(params?: { buildId?: string; slot?: string }): Promise<PobBuildMutationResult>;
+  /** Updates passive tree allocations, planned queue, or character metadata. IPC: `pob:updatePassives`. */
+  pobUpdatePassives(params: PobUpdatePassivesRequest): Promise<PobBuildMutationResult>;
+  /** Computes exact DPS/EHP/Spirit/attribute deltas for a copied item against a build. IPC: `pob:evaluateItemDelta`. */
+  pobEvaluateItemDelta(params: {
+    buildId?: string;
+    rawItemText: string;
+    slot?: string;
+  }): Promise<PobItemDeltaResult | null>;
+  /** Computes exact stat deltas for allocating or refunding passive node(s). IPC: `pob:evaluateNodeDelta`. */
+  pobEvaluateNodeDelta(params: {
+    buildId?: string;
+    nodeId: number;
+    nodeName: string;
+    action: 'allocate' | 'refund';
+    pathNodeIds: number[];
+  }): Promise<PobNodeDeltaResult>;
+  /** Loads the resolved upstream PoE 2 passive skill tree graph. IPC: `pob:getTreeGraph`. */
+  pobGetTreeGraph(treeVersion?: string): Promise<PobTreeGraph>;
+  /**
+   * Returns the passive tree artwork drift report of the active runtime (stable issue codes for
+   * maintainers and agents; see `docs/guide/pob-upkeep.md`). IPC: `pob:getArtReport`.
+   */
+  pobGetArtReport(treeVersion?: string): Promise<PobTreeArtReport | null>;
+  /** Opens a file picker to import a PoE 2 native `.build` JSON file. IPC: `pob:importInGameBuildFile`. */
+  pobImportInGameBuildFile(): Promise<PobBuildMutationResult | null>;
+  /** Opens a save dialog to export one stage or snapshot as a `.build` JSON file. IPC: `pob:exportInGameBuildFile`. */
+  pobExportInGameBuildFile(params: {
+    buildId: string;
+    specIndex?: number;
+    snapshotId?: string;
+  }): Promise<{ ok: boolean; filePath?: string; cancelled?: boolean; warnings?: string[]; error?: string }>;
+  /** Atomically writes one stage, all stages, or a snapshot directly to PoE 2's `BuildPlanner` folder. IPC: `pob:syncToBuildPlanner`. */
+  pobSyncToBuildPlanner(params: PobSyncToBuildPlannerRequest): Promise<PobSyncToBuildPlannerResult>;
+  /** Returns the resolved and default PoE 2 `BuildPlanner` directories. IPC: `pob:getBuildPlannerDir`. */
+  pobGetBuildPlannerDir(): Promise<PobBuildPlannerDirInfo>;
+  /** Opens a native folder picker to choose a custom `BuildPlanner` directory override. IPC: `pob:pickBuildPlannerDir`. */
+  pobPickBuildPlannerDir(): Promise<string | null>;
+  /** Opens the configured PoE 2 `BuildPlanner` folder in the OS file manager. IPC: `pob:openBuildPlannerDir`. */
+  pobOpenBuildPlannerDir(): Promise<{ ok: boolean; error?: string }>;
+  /** Clears any auto-learned character name from `Client.txt` level-up tracking. IPC: `pob:resetTrackedCharacter`. */
+  pobResetTrackedCharacter(): Promise<void>;
+
   /** Subscribes to overlay status changes. Event: `event:overlayStatus`. */
   onOverlayStatus(cb: (status: OverlayStatus) => void): () => void;
   /** Subscribes to parsed `Client.txt` events. Event: `event:gameLog`. */
@@ -401,4 +734,10 @@ export interface PoeToolkitDesktopApi {
   onUpdateStatus(cb: (state: UpdateState) => void): () => void;
   /** Subscribes to plugin registry changes. Event: `event:pluginsChanged`. */
   onPluginsChanged(cb: (plugins: PluginRuntimeSnapshot[]) => void): () => void;
+  /** Subscribes to clipboard item upgrade delta evaluations. Event: `event:pobItemDelta`. */
+  onPobItemDelta(cb: (delta: PobItemDeltaResult) => void): () => void;
+  /** Subscribes to PoB runtime and auto-updater status updates. Event: `event:pobRuntimeStatus`. */
+  onPobRuntimeStatus(cb: (status: PobRuntimeStatus) => void): () => void;
+  /** Subscribes to active PoB build and build-list mutations. Event: `event:pobActiveBuildChanged`. */
+  onPobActiveBuildChanged(cb: (payload: PobActiveBuildChangedPayload) => void): () => void;
 }

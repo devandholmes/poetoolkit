@@ -90,4 +90,9 @@ export class WindowsPlatformPaths implements IPlatformPaths {
   getGameConfigPath(): string {
     return path.join(os.homedir(), 'Documents', 'My Games', 'Path of Exile 2', 'poe2_production_Config.ini');
   }
+
+  getBuildPlannerDirectory(): string {
+    const profileDir = process.env.USERPROFILE || os.homedir();
+    return path.join(profileDir, 'Documents', 'My Games', 'Path of Exile 2', 'BuildPlanner');
+  }
 }

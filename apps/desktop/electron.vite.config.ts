@@ -7,11 +7,15 @@ export default defineConfig({
   main: {
     plugins: [
       externalizeDepsPlugin({
-        exclude: ['@poetoolkit/core', '@poetoolkit/native-os'],
+        exclude: ['@poetoolkit/core', '@poetoolkit/native-os', 'rainsi-lua'],
       }),
     ],
     build: {
       rollupOptions: {
+        input: {
+          index: path.resolve(__dirname, 'src/main/index.ts'),
+          'pob-worker': path.resolve(__dirname, 'src/main/pob/pob-worker.ts'),
+        },
         external: ['electron-overlay-window', 'uiohook-napi'],
       },
     },

@@ -1,3 +1,4 @@
+import { pobRendererPlugin } from './pob-plugin.js';
 import { priceCheckRendererPlugin } from './price-check-plugin.js';
 import { regexSearchRendererPlugin } from './regex-search-plugin.js';
 import { wikiLookupRendererPlugin } from './wiki-lookup-plugin.js';
@@ -22,6 +23,7 @@ export const RENDERER_PLUGINS: ReadonlyArray<AnyRendererPluginDescriptor> = [
   priceCheckRendererPlugin,
   regexSearchRendererPlugin,
   wikiLookupRendererPlugin,
+  pobRendererPlugin,
 ];
 
 /**

@@ -9,10 +9,14 @@
  *
  * @module
  */
-import { app } from 'electron';
+import { app, protocol } from 'electron';
 import { bootstrap, releaseMainResources, type MainResources } from './bootstrap.js';
+import { POB_ASSET_SCHEME_PRIVILEGES } from './pob/asset-protocol.js';
 
 const resources: MainResources = {};
+
+// Custom schemes must be registered before the app is ready.
+protocol.registerSchemesAsPrivileged([POB_ASSET_SCHEME_PRIVILEGES]);
 
 app.whenReady().then(() => {
   void bootstrap(resources);

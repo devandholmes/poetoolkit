@@ -68,6 +68,14 @@ export const BUILTIN_TOOL_MODULES: ToolModuleManifest[] = [
     defaultHotkey: 'Ctrl+K',
   },
   {
+    id: 'pob',
+    title: 'Path of Building (PoE 2)',
+    shortLabel: 'PoB',
+    description:
+      'Upstream PathOfBuilding-PoE2 build planner, DPS/EHP/Spirit calculator, item deltas, and passive tree overlay.',
+    defaultHotkey: 'Ctrl+B',
+  },
+  {
     id: 'settings',
     title: 'Settings & Hotkeys',
     shortLabel: 'Settings',
@@ -91,6 +99,10 @@ export const HotkeyConfigSchema = z.object({
   regexBuilder: z.string().default('Ctrl+R'),
   /** Open Wiki, Boss & Guide search (owned by `item-lookup`). */
   itemLookup: z.string().default('Ctrl+K'),
+  /** Open the Path of Building (PoE 2) build manager panel (owned by `pob`). */
+  pobPanel: z.string().default('Ctrl+B'),
+  /** Toggle the translucent Path of Building passive tree overlay (owned by `pob`). */
+  pobTreeOverlay: z.string().default('Ctrl+Shift+T'),
   /** Toggle between click-through HUD and interactive overlay (host). */
   toggleOverlayMode: z.string().default('Shift+F9'),
   /** Open the Settings screen (host). */

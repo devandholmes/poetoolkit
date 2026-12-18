@@ -14,6 +14,7 @@ export const electronNetFetch: FetchLike = async (url, init) => {
     method: init?.method ?? 'GET',
     headers: init?.headers,
     body: init?.body,
+    signal: init?.signal,
   });
   return {
     ok: response.ok,
@@ -23,5 +24,8 @@ export const electronNetFetch: FetchLike = async (url, init) => {
     },
     json: () => response.json(),
     text: () => response.text(),
+    arrayBuffer: () => response.arrayBuffer(),
+    body: response.body,
+    url: response.url,
   };
 };

@@ -19,6 +19,8 @@
   "scripts": {
     "dev": "npm run dev --workspace=@poetoolkit/desktop",
     "icons": "node scripts/generate-icons.mjs",
+    "pob:bundle": "npm run build --workspace=@poetoolkit/core && node scripts/sync-pob-fallback.mjs",
+    "pob:report": "node scripts/pob-runtime-report.mjs",
     "build": "npm run build --workspace=@poetoolkit/core && npm run build --workspace=@poetoolkit/native-os && npm run build --workspace=@poetoolkit/desktop",
     "test": "vitest run",
     "test:watch": "vitest",

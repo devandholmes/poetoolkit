@@ -129,6 +129,14 @@ Full walkthrough: [docs/guide/plugin-development.md](docs/guide/plugin-developme
 
 ---
 
+### Path of Building (`pob`) upkeep
+
+PoE 2 patches reach the `pob` plugin through upstream PathOfBuilding-PoE2 releases (math, tree,
+and artwork from one archive). A PR labelled `pob-upkeep:needs-agent`, a `[POB] assets:report`
+warning, or a pasted "artwork report" lists stable issue codes; follow
+[docs/guide/pob-upkeep.md](docs/guide/pob-upkeep.md) and verify with
+`node scripts/pob-runtime-report.mjs` after `npm run build`.
+
 ## 5. Essential Commands
 
 ```powershell
@@ -141,6 +149,7 @@ npm run docs          # TypeDoc API extraction + strict Sphinx build (needs docs
 npm run dist:check    # release plan dry run
 npm run dev           # Electron + Vite HMR (dev action logs on)
 npm run icons         # regenerate platform icons from assets/icon.svg
+npm run pob:bundle    # build the bundled PoB runtime from resources/pob-fallback.lock.json (generated, not committed)
 ```
 
 Before opening a PR: `npm run ci`, `npm run docs`, and on Windows `npm run smoke`.

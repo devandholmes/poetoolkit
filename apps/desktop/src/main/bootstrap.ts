@@ -8,11 +8,13 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { app, globalShortcut, screen, session, type BrowserWindow } from 'electron';
+import { app, clipboard, globalShortcut, protocol, screen, session, type BrowserWindow } from 'electron';
 import {
   createDefaultPluginRegistry,
+  POB_PLUGIN,
   Poe2WikiClient,
   PoeNinjaEconomyService,
+  selectPluginConfig,
   Trade2Client,
   Trade2PublicStashProvider,
   type PluginRegistry,
@@ -36,6 +38,8 @@ import { handleHotkeyAction, registerHotkeys } from './hotkeys.js';
 import { registerIpcHandlers } from './ipc/index.js';
 import { hydrateServicesFromSqlite } from './services/economy.js';
 import { electronNetFetch } from './services/net-fetch.js';
+import { PobService } from './services/pob.js';
+import { createPobAssetHandler, POB_ASSET_SCHEME } from './pob/asset-protocol.js';
 import { runZeroFrictionStartupAutomation } from './services/startup.js';
 import { loadInitialStashSnapshot } from './services/stash.js';
 import { runSettingsMigrations } from './settings-migrations.js';
@@ -57,17 +61,20 @@ export interface MainResources {
   localDb?: LocalSqliteStore;
   /** Plugin registry. */
   registry?: PluginRegistry;
+  /** Path of Building (PoE 2) service owning the headless Lua worker and clipboard observer. */
+  pob?: PobService;
   /** Tray icon, or `null` when the platform has none. */
   tray?: TrayController | null;
 }
 
 /**
- * Releases whatever {@link MainResources} exist: disposes the plugins, the native bridge, the
- * SQLite store, the dev logger, and the tray icon. Safe to call more than once.
+ * Releases whatever {@link MainResources} exist: disposes the plugins, the PoB worker, the native
+ * bridge, the SQLite store, the dev logger, and the tray icon. Safe to call more than once.
  *
  * @param resources - The resources filled in by {@link bootstrap}.
  */
 export function releaseMainResources(resources: MainResources): void {
+  resources.pob?.dispose();
   void resources.registry?.disposeAll();
   resources.nativeBridge?.dispose();
   resources.localDb?.close();
@@ -83,7 +90,7 @@ function installPackagedContentSecurityPolicy(): void {
         responseHeaders: {
           ...details.responseHeaders,
           'Content-Security-Policy': [
-            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self'; object-src 'none'; base-uri 'self';",
+            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https: pob-asset:; connect-src 'self' pob-asset:; object-src 'none'; base-uri 'self';",
           ],
         },
       });
@@ -156,7 +163,69 @@ export async function bootstrap(resources: MainResources): Promise<void> {
   resources.registry = registry;
   await registry.initializeAll(settings.get().plugins);
   settings.update({ plugins: registry.exportPersistedStates() });
+  const pobService = new PobService(
+    userDataDir,
+    localDb,
+    electronNetFetch,
+    () => selectPluginConfig(registry.listSnapshots(), POB_PLUGIN),
+    () => registry.isEnabled(POB_PLUGIN.manifest.id),
+    {
+      onRuntimeStatus: (status) => {
+        log('info', 'POB', `runtime:${status.updateStatus}`, {
+          activeVersion: status.activeVersion,
+          workerState: status.workerState,
+          error: status.error,
+        });
+        sendToRenderer(windowRef, 'event:pobRuntimeStatus', status);
+      },
+      onItemDelta: (delta) => {
+        sendToRenderer(windowRef, 'event:pobItemDelta', delta);
+      },
+      onActiveBuildChanged: (payload) => {
+        sendToRenderer(windowRef, 'event:pobActiveBuildChanged', payload);
+      },
+      readClipboardText: () => clipboard.readText(),
+      getDefaultBuildPlannerDir: () => nativeBridge.paths.getBuildPlannerDirectory(),
+      isSyntheticClipboardActive: () => Boolean(nativeBridge.input.isSyntheticClipboardActive?.()),
+      // Only in-game copies matter: never read the system clipboard while PoE 2 is not running
+      // or not in front (companion mode), so copies in other apps are never inspected.
+      shouldObserveClipboard: () => {
+        const st = nativeBridge.overlay.getStatus();
+        return (
+          st.gameFocused ||
+          (st.gameAttached && st.mode === 'interactive' && Boolean(windowRef.getMainWindow()?.isFocused()))
+        );
+      },
+      onClearRuntimePin: (failedVersion) => {
+        void registry
+          .updatePluginConfig(POB_PLUGIN.manifest.id, { pinnedRuntimeVersion: '' })
+          .then(() => {
+            settings.update({ plugins: registry.exportPersistedStates() });
+            sendToRenderer(windowRef, 'event:pluginsChanged', registry.listSnapshots());
+            log('warn', 'POB', 'runtime:pin-cleared-after-boot-failure', { failedVersion });
+          })
+          .catch(() => {
+            // Non-fatal; next boot still falls back cleanly
+          });
+      },
+      log,
+      debug: debug.enabled,
+    },
+  );
+  resources.pob = pobService;
+  // Tree artwork sheets for the passive tree canvas (pob-asset://<runtime>/<tree>/<sheet>.webp).
+  if (!protocol.isProtocolHandled(POB_ASSET_SCHEME)) {
+    protocol.handle(
+      POB_ASSET_SCHEME,
+      createPobAssetHandler({
+        listRuntimes: () => localDb.listPobRuntimeVersions(),
+        isEnabled: () => registry.isEnabled(POB_PLUGIN.manifest.id),
+      }),
+    );
+  }
+
   registry.onChange((snapshots) => {
+    pobService.syncRuntimeWithPluginState();
     sendToRenderer(windowRef, 'event:pluginsChanged', snapshots);
   });
 
@@ -179,6 +248,7 @@ export async function bootstrap(resources: MainResources): Promise<void> {
         sendToRenderer(windowRef, 'event:updateStatus', state);
       },
     ),
+    pob: pobService,
   };
 
   const ctx: MainContext = {
@@ -250,6 +320,7 @@ export async function bootstrap(resources: MainResources): Promise<void> {
   }
 
   const cleanupIsolatedRun = () => {
+    pobService.dispose();
     nativeBridge.dispose();
     localDb.close();
     debug.close();

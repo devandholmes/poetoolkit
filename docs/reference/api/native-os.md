@@ -21,6 +21,11 @@ maintainers of this package.
 ```{tsapi} packages/native-os/src/client-log-watcher.ts
 ```
 
+## PoE 2 in-game Build Planner (`.build`) file sync
+
+```{tsapi} packages/native-os/src/build-planner.ts
+```
+
 ## League and account detection
 
 ```{tsapi} packages/native-os/src/league-detector.ts

@@ -10,6 +10,7 @@ import { registerCodexHandlers } from './codex.js';
 import { registerMarketHandlers } from './market.js';
 import { registerOverlayHandlers } from './overlay.js';
 import { registerPluginHandlers } from './plugins.js';
+import { registerPobHandlers } from './pob.js';
 import { registerRegexHandlers } from './regex.js';
 import { registerSettingsHandlers } from './settings.js';
 import { registerStashHandlers } from './stash.js';
@@ -37,4 +38,5 @@ export function registerIpcHandlers(ctx: MainContext): void {
   registerRegexHandlers(ctx);
   registerStashHandlers(ctx);
   registerCodexHandlers(ctx);
+  registerPobHandlers(ctx);
 }

@@ -1,4 +1,5 @@
 export * from './interfaces.js';
+export * from './build-planner.js';
 export * from './client-log-watcher.js';
 export * from './league-detector.js';
 export * from './factory.js';

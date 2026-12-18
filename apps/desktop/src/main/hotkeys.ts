@@ -91,8 +91,11 @@ export async function handleHotkeyAction(
   }
 
   // Respect runtime plugin enable/disable state for feature hotkeys
-  const requiredPluginId =
-    findPluginByHotkeyAction(registry.listSnapshots(), action)?.manifest.id ?? null;
+  const owner = findPluginByHotkeyAction(registry.listSnapshots(), action);
+  const requiredPluginId = owner?.manifest.id ?? null;
+  const opensFullViewportOverlay = Boolean(
+    owner?.manifest.secondaryHotkeys?.find((h) => h.action === action)?.opensFullViewportOverlay,
+  );
   if (requiredPluginId && !registry.isEnabled(requiredPluginId)) {
     mainWindow.webContents.send('event:hotkeyTriggered', {
       action,
@@ -124,6 +127,14 @@ export async function handleHotkeyAction(
     };
   } else if (action === 'openSettings') {
     payload = { action, activeModule: 'settings', anchorPoint };
+  } else if (requiredPluginId && opensFullViewportOverlay) {
+    // Declared by the owning manifest (`secondaryHotkeys[].opensFullViewportOverlay`).
+    payload = {
+      action,
+      activeModule: requiredPluginId as ToolModuleId,
+      openFullViewportOverlay: true,
+      anchorPoint,
+    };
   } else if (requiredPluginId) {
     // Any other plugin-owned hotkey opens that plugin's panel (its manifest id is its module id).
     payload = { action, activeModule: requiredPluginId as ToolModuleId, anchorPoint };

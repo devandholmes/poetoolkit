@@ -71,8 +71,11 @@ export function createMainWindow(ctx: Pick<MainContext, 'log'>): BrowserWindow {
  *
  * @param ctx - Provides the main window.
  */
-export function focusMainWindowSoon(ctx: Pick<MainContext, 'getMainWindow'>): void {
+export function focusMainWindowSoon(ctx: Pick<MainContext, 'getMainWindow' | 'nativeBridge'>): void {
   setTimeout(() => {
+    // Do not steal focus back from PoE 2 if the renderer already dismissed to hud-passthrough
+    // (e.g. pressing Ctrl+Shift+T to close an already-open Passive Tree Overlay).
+    if (ctx.nativeBridge.overlay.getStatus().mode !== 'interactive') return;
     const win = ctx.getMainWindow();
     if (win && !win.isDestroyed()) {
       win.focus();

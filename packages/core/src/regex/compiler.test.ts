@@ -133,6 +133,7 @@ describe('Codex Search, ToS Guardrails & Manifest', () => {
       'price-check',
       'regex-builder',
       'item-lookup',
+      'pob',
       'settings',
     ]);
   });

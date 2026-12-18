@@ -30,6 +30,8 @@ Declared on {js:obj}`RendererPluginDescriptor` and mounted by the host shell, ea
 | `HudWidgetComponent` | Over the game in `hud-passthrough` mode, while enabled | none |
 | `OverlayBackdropWidgetComponent` | In HUD, interactive, and Companion modes, while enabled | none |
 | `CalibrationOverlayComponent` | While the store's `stashCalibrating` flag is set, while enabled; replaces the floating cards in interactive mode | none |
+| `FullViewportOverlayComponent` | When toggled via a `secondaryHotkeys[].opensFullViewportOverlay` action (e.g. `Ctrl+Shift+T`), while enabled | none |
+| `ItemInsightComponent` | Inside another plugin's item inspection card (e.g. Price Check), while enabled | {js:obj}`RendererItemInsightProps` |
 
 ## Events from Main to the renderer
 
@@ -46,6 +48,9 @@ an unsubscribe function. Call it in your `useEffect` cleanup.
 | `onStashAccountDetected` | `event:stashAccountDetected` | {js:obj}`StashAccountDetectedPayload` |
 | `onStashSynced` | `event:stashSynced` | {js:obj}`StashSyncSnapshot` |
 | `onUpdateStatus` | `event:updateStatus` | {js:obj}`UpdateState` |
+| `onPobRuntimeStatus` | `event:pobRuntimeStatus` | {js:obj}`PobRuntimeStatus` |
+| `onPobItemDelta` | `event:pobItemDelta` | {js:obj}`PobItemDeltaResult` |
+| `onPobActiveBuildChanged` | `event:pobActiveBuildChanged` | {js:obj}`PobActiveBuildChangedPayload` |
 
 Most components should read the same data from {js:obj}`useToolkitStore`, which already
 subscribes to every event; subscribe directly only for event streams the store does not keep,
@@ -60,6 +65,7 @@ such as every `zone-entered` event.
 | `zone-entered` | `zoneName`, `timestamp` | The player entered a zone (towns, hideouts, maps). |
 | `vendor-interaction` | `npcName`, `timestamp` | Dialogue with an NPC vendor started. |
 | `whisper` | `direction`, `player`, `message`, `timestamp` | A whisper was sent or received. |
+| `level-up` | `characterName`, `className`, `level`, `timestamp`, `isOwnCharacter` | A character reached a new level (`isOwnCharacter` filters out party members). |
 | `log-attached` | `path` | The watcher started tailing a file. |
 | `log-error` | `message` | The log could not be read. |
 

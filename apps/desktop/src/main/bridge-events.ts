@@ -66,10 +66,28 @@ export function subscribeBridgeEvents(ctx: MainContext): void {
     sendToRenderer(ctx, 'event:overlayStatus', status);
   });
 
-  nativeBridge.gameLog.onEvent((event: GameLogEvent) => {
-    ctx.log('info', 'GAMELOG', event.type, event as unknown as Record<string, unknown>);
+  nativeBridge.gameLog.onEvent((rawEvent: GameLogEvent) => {
+    let event = rawEvent;
+    // Character names stay out of logs (see AGENTS.md: logging and privacy).
+    const logMeta =
+      event.type === 'level-up' ? { ...event, characterName: '[redacted]' } : event;
+    ctx.log('info', 'GAMELOG', event.type, logMeta as unknown as Record<string, unknown>);
     if (event.type === 'zone-entered') {
       ctx.state.currentZone = event.zoneName;
+    } else if (event.type === 'level-up') {
+      // Client.txt also logs party members' level-ups; only the player's own character counts.
+      // PobService returns undefined when the plugin is disabled (zero side effects).
+      const isOwnCharacter = ctx.services.pob.handleLevelUp(event);
+      const levelUp = isOwnCharacter !== undefined ? { ...event, isOwnCharacter } : event;
+      event = levelUp;
+      if (isOwnCharacter) {
+        ctx.state.characterLevel = {
+          characterName: levelUp.characterName,
+          className: levelUp.className,
+          level: levelUp.level,
+          updatedAtMs: Date.now(),
+        };
+      }
     }
     const mainWindow = ctx.getMainWindow();
     if (mainWindow && !mainWindow.isDestroyed()) {

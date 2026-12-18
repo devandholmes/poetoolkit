@@ -45,7 +45,11 @@ export function registerAppHandlers(ctx: MainContext): void {
       leagueDetection: state.leagueDetection,
       installedBrowsers: nativeBridge.browser.detectInstalledBrowsers(),
       currentZone: state.currentZone,
+      characterLevel: state.characterLevel,
       stashSnapshot: state.stashSnapshot,
+      pobRuntimeStatus: services.pob.getRuntimeStatus(),
+      pobBuilds: services.pob.listBuilds(),
+      pobActiveBuild: services.pob.getActiveBuild(),
       updateState: services.updater.getState(),
       dbStats: localDb.getStats(),
       persistedDrafts: {

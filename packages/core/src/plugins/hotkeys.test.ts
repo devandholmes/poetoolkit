@@ -11,6 +11,8 @@ describe('plugin hotkey bindings', () => {
       { action: 'priceCheck', accelerator: 'Ctrl+D', pluginId: 'price-check' },
       { action: 'regexBuilder', accelerator: 'Ctrl+Shift+R', pluginId: 'regex-builder' },
       { action: 'itemLookup', accelerator: 'Ctrl+K', pluginId: 'item-lookup' },
+      { action: 'pobPanel', accelerator: 'Ctrl+B', pluginId: 'pob' },
+      { action: 'pobTreeOverlay', accelerator: 'Ctrl+Shift+T', pluginId: 'pob' },
       { action: 'toggleOverlayMode', accelerator: 'Shift+F9' },
       { action: 'openSettings', accelerator: 'Shift+F10' },
     ]);
@@ -20,11 +22,19 @@ describe('plugin hotkey bindings', () => {
     const registry = createDefaultPluginRegistry();
     await registry.initializeAll({ 'regex-builder': { enabled: false } });
     const actions = resolveHotkeyBindings(hotkeys, registry.listSnapshots()).map((b) => b.action);
-    expect(actions).toEqual(['priceCheck', 'itemLookup', 'toggleOverlayMode', 'openSettings']);
+    expect(actions).toEqual([
+      'priceCheck',
+      'itemLookup',
+      'pobPanel',
+      'pobTreeOverlay',
+      'toggleOverlayMode',
+      'openSettings',
+    ]);
   });
 
   it('finds the owning plugin of an action', () => {
     expect(findPluginByHotkeyAction(BUILTIN_PLUGINS, 'itemLookup')?.manifest.id).toBe('item-lookup');
+    expect(findPluginByHotkeyAction(BUILTIN_PLUGINS, 'pobTreeOverlay')?.manifest.id).toBe('pob');
     expect(findPluginByHotkeyAction(BUILTIN_PLUGINS, 'openSettings')).toBeUndefined();
   });
 });

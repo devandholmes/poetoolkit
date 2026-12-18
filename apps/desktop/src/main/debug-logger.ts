@@ -22,6 +22,7 @@ const SCOPE_COLORS: Record<DebugLogScope, string> = {
   SQLITE: '\x1b[90m', // gray
   UPDATER: '\x1b[94m', // bright blue
   GAMELOG: '\x1b[92m', // bright green
+  POB: '\x1b[91m', // bright red
 };
 
 const LEVEL_COLORS: Record<DebugLogEntry['level'], string> = {
