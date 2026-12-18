@@ -596,5 +596,74 @@ describe('pob:* IPC handlers + PobService', () => {
     });
     expect(exportedJson.format).toBe('ingame-json');
     expect(JSON.parse(exportedJson.payload)).toMatchObject({ name: 'Deadeye Starter', ascendancy: 'Ranger1' });
+
+    // Deleting the build removes BOTH its SQLite record AND all of its synced .build files (stages + snapshots)
+    const deleted = await invokeIpc<{
+      builds: unknown[];
+      deletedPlannerFiles?: string[];
+    }>('pob:deleteBuild', imported.doc.id);
+    expect(deleted.builds).toHaveLength(0);
+    expect(deleted.deletedPlannerFiles?.slice().sort()).toEqual([
+      'Deadeye Starter - Act 1.build',
+      'Deadeye Starter - Act 2 Boss.build',
+      'Deadeye Starter - Endgame.build',
+    ]);
+    for (const f of syncRes.files) {
+      expect(fs.existsSync(f.filePath)).toBe(false);
+    }
+    expect(fs.existsSync(snapSync.files[0].filePath)).toBe(false);
+  });
+
+  it('preserves shared .build files when a surviving duplicate-named build exists and cancels pending auto-sync on delete', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const customPlannerDir = path.join(t.tmpDir, 'SharedPlanner');
+    await t.ctx.registry.updatePluginConfig('pob', {
+      buildPlannerDirOverride: customPlannerDir,
+      autoSyncBuildPlanner: true,
+    });
+
+    const first = await invokeIpc<PobBuildMutationResult>('pob:createBuild', { name: 'Twin Build' });
+    const second = await invokeIpc<PobBuildMutationResult>('pob:createBuild', { name: 'Twin Build' });
+    const synced = await invokeIpc<{ files: Array<{ filePath: string }> }>('pob:syncToBuildPlanner', {
+      buildId: first.doc.id,
+      allSpecs: true,
+    });
+    expect(fs.existsSync(synced.files[0].filePath)).toBe(true);
+
+    // Deleting the first build must NOT remove Twin Build.build because `second` still uses it
+    const delFirst = await invokeIpc<{ deletedPlannerFiles?: string[] }>('pob:deleteBuild', first.doc.id);
+    expect(delFirst.deletedPlannerFiles).toEqual([]);
+    expect(fs.existsSync(synced.files[0].filePath)).toBe(true);
+
+    // Deleting the last build owning that filename removes the .build file
+    const delSecond = await invokeIpc<{ deletedPlannerFiles?: string[] }>('pob:deleteBuild', second.doc.id);
+    expect(delSecond.deletedPlannerFiles).toEqual(['Twin Build.build']);
+    expect(fs.existsSync(synced.files[0].filePath)).toBe(false);
+
+    // Creating a build with autoSync enabled and deleting immediately must not recreate the file after debounce
+    const ephemeral = await invokeIpc<PobBuildMutationResult>('pob:createBuild', { name: 'Ephemeral Build' });
+    await invokeIpc('pob:deleteBuild', ephemeral.doc.id);
+    await new Promise((resolve) => setTimeout(resolve, 950));
+    expect(fs.existsSync(path.join(customPlannerDir, 'Ephemeral Build.build'))).toBe(false);
+  });
+
+  it('persists and clears build migration checklist progress in SQLite', async () => {
+    const key = 'from-progress:pob_target:0';
+    expect(await invokeIpc<string[]>('pob:getMigrationProgress', key)).toEqual([]);
+
+    const saved = await invokeIpc<string[]>('pob:saveMigrationProgress', key, [
+      'prep:level',
+      'gear:Weapon 1',
+      'prep:level',
+    ]);
+    expect(saved).toEqual(['prep:level', 'gear:Weapon 1']);
+    expect(await invokeIpc<string[]>('pob:getMigrationProgress', key)).toEqual([
+      'prep:level',
+      'gear:Weapon 1',
+    ]);
+
+    expect(await invokeIpc<string[]>('pob:saveMigrationProgress', key, [])).toEqual([]);
+    expect(await invokeIpc<string[]>('pob:getMigrationProgress', key)).toEqual([]);
   });
 });

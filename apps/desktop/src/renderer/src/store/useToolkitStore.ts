@@ -233,6 +233,8 @@ export interface ToolkitState {
   pobItemDelta: PobItemDeltaResult | null;
   /** Recent `Client.txt` level-up pulse surfaced on the Next Passive Nodes HUD. */
   pobLevelUpPulse: { level: number; className: string; atMs: number } | null;
+  /** Optional passive node comparison overlay injected from the Build Migration Guide. */
+  pobTreeCompareOverride: { label: string; nodes: number[] } | null;
   /** `true` while a PoB build mutation or calculation IPC call is in flight. */
   pobBusy: boolean;
   /** Cached public/imported stash items. */
@@ -300,6 +302,8 @@ export interface ToolkitState {
   setFullViewportOverlay: (pluginId: string | null) => void;
   /** PoB slice: opens or closes the PoB passive tree overlay (loading the tree graph on open). */
   setPobTreeOverlayOpen: (open: boolean) => void;
+  /** Sets or clears a custom comparison node set rendered as a diff on the passive tree overlay. */
+  setPobTreeCompareOverride: (override: { label: string; nodes: number[] } | null) => void;
   /** Dismisses the currently displayed PoB clipboard Item Upgrade Delta Card. */
   dismissPobItemDelta: () => void;
   /** Clears the active level-up pulse badge on the Next Passive Nodes HUD. */
@@ -473,6 +477,7 @@ export const useToolkitStore = create<ToolkitState>((set, get) => ({
   fullViewportOverlayPluginId: null,
   pobItemDelta: null,
   pobLevelUpPulse: null,
+  pobTreeCompareOverride: null,
   pobBusy: false,
   stashSnapshot: null,
   stashSyncing: false,
@@ -1019,10 +1024,15 @@ export const useToolkitStore = create<ToolkitState>((set, get) => ({
 
   setPobTreeOverlayOpen: (open) => {
     get().setFullViewportOverlay(open ? POB_PLUGIN.manifest.id : null);
+    if (!open && get().pobTreeCompareOverride) {
+      set({ pobTreeCompareOverride: null });
+    }
     if (open && !get().pobTreeGraph) {
       void get().pobLoadTreeGraph();
     }
   },
+
+  setPobTreeCompareOverride: (override) => set({ pobTreeCompareOverride: override }),
 
   dismissPobItemDelta: () => set({ pobItemDelta: null }),
 
@@ -1124,8 +1134,15 @@ export const useToolkitStore = create<ToolkitState>((set, get) => ({
         pobBuilds: res.builds,
         pobActiveBuild: res.activeBuild,
         pobActiveSummary: res.activeSummary,
+        pobTreeCompareOverride: null,
       });
-      get().showToast('Deleted saved build', 'info');
+      const removedFiles = res.deletedPlannerFiles?.length ?? 0;
+      get().showToast(
+        removedFiles > 0
+          ? `Deleted build and removed ${removedFiles} .build file${removedFiles === 1 ? '' : 's'} from BuildPlanner`
+          : 'Deleted saved build',
+        'info',
+      );
     } catch (err) {
       get().showToast(err instanceof Error ? err.message : 'Failed to delete build.', 'warn');
     } finally {

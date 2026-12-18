@@ -6,6 +6,7 @@ import {
   findNearestTreeNode,
   findRefundDependentNodes,
   findShortestPathToNode,
+  isVisibleTreeEdge,
   searchTreeNodes,
 } from './tree-graph.js';
 import type { PobTreeGraph } from './types.js';
@@ -131,5 +132,30 @@ describe('PoB passive tree graph utilities', () => {
     expect(diff.shared.sort((a, b) => a - b)).toEqual([1, 2]);
     expect(diff.added.sort((a, b) => a - b)).toEqual([5, 6]);
     expect(diff.removed).toEqual([3]);
+  });
+
+  it('hides cross-ascendancy and class-start-to-ascendancy edges while keeping intra-pool edges visible', () => {
+    const graph = makeSampleGraph();
+    const byId = new Map(graph.nodes.map((n) => [n.id, n]));
+    const classStart = byId.get(1)!;
+    const mainNormal = byId.get(2)!;
+    const deadeyeStart = byId.get(50)!;
+    const deadeyeNode = byId.get(51)!;
+    const pathfinderStart = byId.get(60)!;
+
+    // Main-tree edge (including class-start -> main ring) stays visible
+    expect(isVisibleTreeEdge(classStart, mainNormal)).toBe(true);
+    // Intra-ascendancy edge stays visible
+    expect(isVisibleTreeEdge(deadeyeStart, deadeyeNode)).toBe(true);
+    // Center class-start <-> outer ascendancy start MUST NOT draw a connector
+    expect(isVisibleTreeEdge(classStart, deadeyeStart)).toBe(false);
+    expect(isVisibleTreeEdge(deadeyeStart, classStart)).toBe(false);
+    // Main tree <-> ascendancy node or ascendancy A <-> ascendancy B MUST NOT draw a connector
+    expect(isVisibleTreeEdge(mainNormal, deadeyeNode)).toBe(false);
+    expect(isVisibleTreeEdge(deadeyeStart, pathfinderStart)).toBe(false);
+    // Explicit ascendancy-start <-> class-start guard even if ascendancyName is missing on a legacy node
+    expect(
+      isVisibleTreeEdge(classStart, { ...deadeyeStart, ascendancyName: undefined }),
+    ).toBe(false);
   });
 });

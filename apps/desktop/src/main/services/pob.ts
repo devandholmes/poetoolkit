@@ -32,6 +32,7 @@ import {
   POB_XML_MAX_BYTES,
   PobBuildDocumentSchema,
   prepareClipboardItemForPob,
+  sanitizeInGameBuildFilename,
   sanitizePobNodeIds,
   sanitizePobPassiveTreeEdit,
   serializePobXml,
@@ -57,6 +58,7 @@ import {
   type PobZlibCodec,
 } from '@poetoolkit/core';
 import {
+  deleteInGameBuildFile,
   resolveBuildPlannerDirectory,
   writeInGameBuildFileAtomic,
   type LocalSqliteStore,
@@ -67,6 +69,7 @@ import type {
   PobBuildExportResult,
   PobBuildMutationResult,
   PobBuildPlannerDirInfo,
+  PobDeleteBuildResult,
   PobSyncedBuildPlannerFile,
   PobSyncToBuildPlannerRequest,
   PobSyncToBuildPlannerResult,
@@ -86,8 +89,8 @@ const POB_LAST_CHECK_KEY = 'pob:runtime:lastCheck';
 /** `kv_state` key of the character name learned from level-ups (see `handleLevelUp`). */
 const TRACKED_CHARACTER_KEY = 'plugin:pob:trackedCharacter';
 const POB_TREE_CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
-/** Bump when the exported {@link PobTreeGraph} shape changes (3: node stringId & ascendancy internalId). */
-const POB_TREE_GRAPH_FORMAT = 3;
+/** Bump when the exported {@link PobTreeGraph} shape changes (4: filter cross-ascendancy visual connectors). */
+const POB_TREE_GRAPH_FORMAT = 4;
 /** Bump when the exported {@link PobPlannerCatalog} shape changes. */
 const POB_PLANNER_CATALOG_FORMAT = 1;
 const POB_AUTO_SYNC_DEBOUNCE_MS = 800;
@@ -157,6 +160,8 @@ export class PobService {
   private checkTimer: ReturnType<typeof setTimeout> | null = null;
   /** Debounce timer for automatic `.build` sync into PoE 2's `BuildPlanner` folder. */
   private autoSyncTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Build ID currently queued for debounced `.build` auto-sync. */
+  private autoSyncBuildId: string | null = null;
 
   constructor(
     private readonly userDataDir: string,
@@ -367,6 +372,7 @@ export class PobService {
       if (this.autoSyncTimer) {
         clearTimeout(this.autoSyncTimer);
         this.autoSyncTimer = null;
+        this.autoSyncBuildId = null;
       }
       this.engine.dispose();
       if (hadWorker) {
@@ -632,21 +638,140 @@ export class PobService {
     return this.saveBuild(cloned, { setActive: true, recalculate: true });
   }
 
-  /** Deletes a saved build and all of its progression snapshots. */
-  deleteBuild(id: string): {
-    builds: PobSavedBuildMeta[];
-    activeBuild: PobBuildDocument | null;
-    activeSummary: PobCalculationSummary | null;
-  } {
+  private syncedFilesKey(buildId: string): string {
+    return `plugin:pob:syncedFiles:${buildId}`;
+  }
+
+  private migrationProgressKey(planKey: string): string {
+    return `plugin:pob:migration:${this.sha256(planKey).slice(0, 24)}`;
+  }
+
+  private recordSyncedPlannerFiles(buildId: string, filenames: string[]): void {
+    if (filenames.length === 0) return;
+    const key = this.syncedFilesKey(buildId);
+    const existing = this.localDb.getJson<string[]>(key) ?? [];
+    const seen = new Set<string>(existing.filter((f): f is string => typeof f === 'string' && f.trim().length > 0));
+    for (const name of filenames) {
+      if (name.trim()) seen.add(sanitizeInGameBuildFilename(name));
+    }
+    this.localDb.setJson(key, [...seen].slice(-64));
+  }
+
+  private collectBuildPlannerFilenames(
+    rec: StoredPobBuildRecord,
+    snapshots: PobBuildSnapshotRecord[],
+  ): Set<string> {
+    const out = new Set<string>();
+    const tracked = this.localDb.getJson<string[]>(this.syncedFilesKey(rec.doc.id));
+    if (Array.isArray(tracked)) {
+      for (const name of tracked) {
+        if (typeof name === 'string' && name.trim()) {
+          out.add(sanitizeInGameBuildFilename(name));
+        }
+      }
+    }
+    if (rec.doc.name.trim()) {
+      out.add(sanitizeInGameBuildFilename(rec.doc.name));
+      for (let i = 0; i < rec.doc.treeSpecs.length; i++) {
+        const spec = rec.doc.treeSpecs[i];
+        const stageTitle = spec.title?.trim() || `Stage ${i + 1}`;
+        out.add(sanitizeInGameBuildFilename(`${rec.doc.name} - ${stageTitle}`));
+      }
+      for (const snap of snapshots) {
+        if (snap.label?.trim()) {
+          out.add(sanitizeInGameBuildFilename(`${rec.doc.name} - ${snap.label}`));
+        }
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Deletes a saved build, all of its progression snapshots, and any unclaimed synced `.build`
+   * files owned by this build inside PoE 2's `BuildPlanner` folder.
+   */
+  async deleteBuild(id: string): Promise<PobDeleteBuildResult> {
+    if (this.autoSyncBuildId === id && this.autoSyncTimer) {
+      clearTimeout(this.autoSyncTimer);
+      this.autoSyncTimer = null;
+      this.autoSyncBuildId = null;
+    }
+
+    const existing = this.localDb.getPobBuild(id);
+    const existingSnapshots = existing ? this.localDb.listPobBuildSnapshots(id) : [];
+    const candidates = existing
+      ? this.collectBuildPlannerFilenames(existing, existingSnapshots)
+      : new Set<string>();
+
     this.localDb.deletePobBuild(id);
+    this.localDb.deleteKey(this.syncedFilesKey(id));
+
     const builds = this.localDb.listPobBuilds();
+
+    // Never remove a .build file if another remaining saved build still claims that same filename.
+    const claimedLower = new Set<string>();
+    for (const meta of builds) {
+      const otherRec = this.localDb.getPobBuild(meta.id);
+      if (!otherRec) continue;
+      const otherSnaps = this.localDb.listPobBuildSnapshots(meta.id);
+      for (const fn of this.collectBuildPlannerFilenames(otherRec, otherSnaps)) {
+        claimedLower.add(fn.toLowerCase());
+      }
+    }
+
+    const deletedPlannerFiles: string[] = [];
+    if (candidates.size > 0) {
+      const { resolvedDir } = this.getBuildPlannerDirInfo();
+      for (const filename of candidates) {
+        if (claimedLower.has(filename.toLowerCase())) continue;
+        try {
+          const removed = await deleteInGameBuildFile(resolvedDir, filename);
+          if (removed) deletedPlannerFiles.push(filename);
+        } catch (err) {
+          this.callbacks.log?.('warn', 'POB', 'build-planner:delete:error', {
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
+    }
+
+    this.callbacks.log?.('info', 'POB', 'build:deleted', {
+      deletedPlannerFiles: deletedPlannerFiles.length,
+    });
+
     const active = this.localDb.getActivePobBuild();
     this.emitActiveBuildSnapshot(builds);
     return {
       builds,
       activeBuild: active?.doc ?? null,
       activeSummary: active?.summary ?? null,
+      deletedPlannerFiles,
     };
+  }
+
+  /** Loads persisted completed migration step IDs for a given migration plan key. */
+  getMigrationProgress(planKey: string): string[] {
+    const raw = this.localDb.getJson<unknown>(this.migrationProgressKey(planKey));
+    if (!Array.isArray(raw)) return [];
+    return raw.filter((v): v is string => typeof v === 'string' && v.trim().length > 0).slice(0, 500);
+  }
+
+  /** Persists completed migration step IDs for a given migration plan key. */
+  saveMigrationProgress(planKey: string, completedStepIds: string[]): string[] {
+    const normalized = Array.from(
+      new Set(
+        completedStepIds
+          .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+          .map((v) => v.trim().slice(0, 120)),
+      ),
+    ).slice(0, 500);
+    const key = this.migrationProgressKey(planKey);
+    if (normalized.length === 0) {
+      this.localDb.deleteKey(key);
+    } else {
+      this.localDb.setJson(key, normalized);
+    }
+    return normalized;
   }
 
   /** Sets a saved build as the active build used for clipboard deltas and HUD guidance. */
@@ -953,6 +1078,11 @@ export class PobService {
       allWarnings.push(...exported.warnings);
     }
 
+    this.recordSyncedPlannerFiles(
+      rec.doc.id,
+      writtenFiles.map((f) => f.filename),
+    );
+
     // Never log local filesystem paths (AGENTS.md logging and privacy invariant).
     this.callbacks.log?.('info', 'POB', 'build-planner:synced', {
       fileCount: writtenFiles.length,
@@ -1008,8 +1138,10 @@ export class PobService {
     if (this.autoSyncTimer) {
       clearTimeout(this.autoSyncTimer);
     }
+    this.autoSyncBuildId = buildId;
     this.autoSyncTimer = setTimeout(() => {
       this.autoSyncTimer = null;
+      this.autoSyncBuildId = null;
       if (this.disposed || !this.isPluginEnabled() || !this.getConfig().autoSyncBuildPlanner) {
         return;
       }
@@ -1431,6 +1563,7 @@ export class PobService {
     if (this.autoSyncTimer) {
       clearTimeout(this.autoSyncTimer);
       this.autoSyncTimer = null;
+      this.autoSyncBuildId = null;
     }
     this.recalcState.clear();
     this.engine.dispose();

@@ -3,7 +3,10 @@ import {
   AlertTriangle,
   BookmarkPlus,
   Check,
+  ChevronDown,
+  ChevronRight,
   ClipboardPaste,
+  Compass,
   Copy,
   Download,
   FileJson,
@@ -28,18 +31,22 @@ import {
 import {
   buildTreeGraphIndex,
   computeNextPassiveNodes,
+  parsePobItemDetails,
   POB_EQUIPMENT_SLOTS,
   type PobBuildDocument,
   type PobBuildSnapshotRecord,
+  type PobParsedItemDetails,
   type PobSkillGroup,
 } from '@poetoolkit/core';
 import { useToolkitStore } from '../../store/useToolkitStore.js';
 import { cn, getRarityStyles } from '../../lib/utils.js';
 import type { RendererPluginPanelProps } from '../../plugins/types.js';
 import { PassiveTreeCanvas } from './PassiveTreeCanvas.js';
+import { PobItemStatsBody } from './PobItemStatsBody.js';
+import { PobMigrationGuide } from './PobMigrationGuide.js';
 import { formatPobNumber, toItemRarity } from './pob-format.js';
 
-type PobSubTab = 'gear' | 'tree' | 'skills' | 'snapshots';
+type PobSubTab = 'gear' | 'tree' | 'skills' | 'migrate' | 'snapshots';
 
 const POE2_CLASSES = [
   'Ranger',
@@ -110,9 +117,11 @@ export function PobPanel({ compactOverlay }: RendererPluginPanelProps) {
   const [newBuildLevel, setNewBuildLevel] = useState<number>(1);
   const [showExportMenu, setShowExportMenu] = useState(false);
 
-  // Gear paste modal state
+  // Gear paste modal & stats display state
   const [pasteItemSlot, setPasteItemSlot] = useState<string | null>(null);
   const [pasteItemText, setPasteItemText] = useState('');
+  const [expandAllGearStats, setExpandAllGearStats] = useState(true);
+  const [gearSlotExpansionOverride, setGearSlotExpansionOverride] = useState<Record<string, boolean>>({});
 
   // Tree subtab state
   const [treeSearch, setTreeSearch] = useState('');
@@ -131,7 +140,7 @@ export function PobPanel({ compactOverlay }: RendererPluginPanelProps) {
   }, [pobActiveBuild?.id, pobActiveBuild?.notes]);
 
   useEffect(() => {
-    if (subTab === 'tree' && !pobTreeGraph && !pobTreeLoading && !pobTreeError) {
+    if ((subTab === 'tree' || subTab === 'migrate') && !pobTreeGraph && !pobTreeLoading && !pobTreeError) {
       void pobLoadTreeGraph();
     }
   }, [pobLoadTreeGraph, pobTreeError, pobTreeGraph, pobTreeLoading, subTab]);
@@ -157,6 +166,14 @@ export function PobPanel({ compactOverlay }: RendererPluginPanelProps) {
     const map = new Map<number, PobBuildDocument['items'][number]>();
     for (const item of pobActiveBuild?.items ?? []) {
       map.set(item.id, item);
+    }
+    return map;
+  }, [pobActiveBuild?.items]);
+
+  const parsedItemsById = useMemo(() => {
+    const map = new Map<number, PobParsedItemDetails>();
+    for (const item of pobActiveBuild?.items ?? []) {
+      map.set(item.id, parsePobItemDetails(item.rawText, { variant: item.variant }));
     }
     return map;
   }, [pobActiveBuild?.items]);
@@ -538,7 +555,7 @@ export function PobPanel({ compactOverlay }: RendererPluginPanelProps) {
               </button>
               <button
                 type="button"
-                title="Delete active build"
+                title="Delete active build and remove its synced .build files"
                 onClick={() => void pobDeleteBuild(pobActiveBuild.id)}
                 className="rounded-lg border border-zinc-800 bg-obsidian-950 p-1 text-zinc-500 hover:border-red-500/40 hover:text-red-300"
               >
@@ -802,6 +819,7 @@ export function PobPanel({ compactOverlay }: RendererPluginPanelProps) {
                     label: `Skills & Config (${pobActiveBuild.skillGroups.length})`,
                     icon: Sliders,
                   },
+                  { id: 'migrate', label: 'Migrate Guide', icon: Compass },
                   { id: 'snapshots', label: 'Snapshots & Notes', icon: History },
                 ] as const
               ).map((tab) => {
@@ -891,17 +909,29 @@ export function PobPanel({ compactOverlay }: RendererPluginPanelProps) {
               <div className="flex h-full flex-col gap-2 overflow-hidden">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-[11px] text-zinc-400">
-                    Copy any item in PoE 2 (<kbd className="rounded bg-zinc-800 px-1 font-mono text-[10px] text-amber-300">Ctrl+C</kbd>) for live HUD deltas, or equip directly into a slot.
+                    Copy any item in PoE 2 (<kbd className="rounded bg-zinc-800 px-1 font-mono text-[10px] text-amber-300">Ctrl+C</kbd>) for live HUD deltas, or inspect prefixes &amp; suffixes below.
                   </span>
-                  <button
-                    type="button"
-                    disabled={pobBusy}
-                    onClick={() => void pobEquipClipboardItem()}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/45 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-50"
-                  >
-                    <ClipboardPaste className="h-3.5 w-3.5" />
-                    Equip Copied Item (Auto-Slot)
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setExpandAllGearStats((v) => !v);
+                        setGearSlotExpansionOverride({});
+                      }}
+                      className="rounded-lg border border-zinc-700 bg-obsidian-950 px-2 py-1 text-[10px] font-semibold text-zinc-300 hover:border-amber-500/50 hover:text-amber-200"
+                    >
+                      {expandAllGearStats ? 'Compact View' : 'Show All Stats'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={pobBusy}
+                      onClick={() => void pobEquipClipboardItem()}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/45 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-50"
+                    >
+                      <ClipboardPaste className="h-3.5 w-3.5" />
+                      Equip Copied Item (Auto-Slot)
+                    </button>
+                  </div>
                 </div>
 
                 {pasteItemSlot && (
@@ -959,62 +989,143 @@ export function PobPanel({ compactOverlay }: RendererPluginPanelProps) {
                   {POB_EQUIPMENT_SLOTS.map((slot) => {
                     const itemId = activeItemSet?.slots[slot];
                     const item = itemId ? itemsById.get(itemId) : undefined;
-                    const rarityStyle = getRarityStyles(toItemRarity(item?.rarity ?? 'Normal'));
+                    const parsed = item ? parsedItemsById.get(item.id) : undefined;
+                    const rarityStyle = getRarityStyles(toItemRarity(parsed?.rarity ?? item?.rarity ?? 'Normal'));
+                    const isExpanded = gearSlotExpansionOverride[slot] ?? expandAllGearStats;
+
                     return (
                       <div
                         key={slot}
-                        className="flex items-center justify-between gap-2 rounded-xl border border-zinc-800/85 bg-obsidian-900/75 px-2.5 py-2"
+                        className="flex flex-col rounded-xl border border-zinc-800/85 bg-obsidian-900/75 px-2.5 py-2"
                       >
-                        <div className="min-w-0 flex-1">
-                          <div className="text-[9px] font-bold uppercase tracking-wider text-zinc-500">
-                            {slot}
-                          </div>
-                          {item ? (
-                            <>
-                              <div className={cn('truncate text-xs font-semibold', rarityStyle.text)}>
-                                {item.name}
-                              </div>
-                              {item.baseType && item.baseType !== item.name && (
-                                <div className="truncate text-[10px] text-zinc-400">
-                                  {item.baseType}
-                                </div>
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="text-[9px] font-bold uppercase tracking-wider text-zinc-500">
+                                {slot}
+                              </span>
+                              {parsed?.itemLevel && (
+                                <span className="rounded bg-obsidian-950 px-1 py-px font-mono text-[9px] text-zinc-400">
+                                  iLvl {parsed.itemLevel}
+                                </span>
                               )}
-                            </>
-                          ) : (
-                            <div className="text-[11px] italic text-zinc-600">Empty slot</div>
-                          )}
-                        </div>
-                        <div className="flex shrink-0 items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => void pobEquipClipboardItem(slot)}
-                            title={`Equip clipboard item directly into ${slot}`}
-                            className="rounded-md border border-zinc-700 bg-obsidian-950 px-1.5 py-1 text-[10px] text-zinc-300 hover:border-emerald-500/50 hover:text-emerald-200"
-                          >
-                            Clip
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setPasteItemSlot(slot);
-                              setPasteItemText('');
-                            }}
-                            title={`Paste item text into ${slot}`}
-                            className="rounded-md border border-zinc-700 bg-obsidian-950 px-1.5 py-1 text-[10px] text-zinc-300 hover:border-amber-500/50 hover:text-amber-200"
-                          >
-                            Paste
-                          </button>
-                          {item && (
+                              {parsed?.quality && parsed.quality > 0 && (
+                                <span className="rounded bg-obsidian-950 px-1 py-px font-mono text-[9px] text-sky-300">
+                                  Q{parsed.quality}%
+                                </span>
+                              )}
+                              {parsed?.corrupted && (
+                                <span className="rounded border border-rose-500/40 bg-rose-500/15 px-1 py-px text-[8.5px] font-bold uppercase text-rose-300">
+                                  Corrupted
+                                </span>
+                              )}
+                              {parsed && parsed.prefixes.length > 0 && (
+                                <span
+                                  title={`${parsed.prefixes.length} Prefix modifier(s)`}
+                                  className="rounded border border-amber-500/35 bg-amber-500/12 px-1 py-px font-mono text-[8.5px] font-bold text-amber-300"
+                                >
+                                  {parsed.prefixes.length}P
+                                </span>
+                              )}
+                              {parsed && parsed.suffixes.length > 0 && (
+                                <span
+                                  title={`${parsed.suffixes.length} Suffix modifier(s)`}
+                                  className="rounded border border-purple-500/35 bg-purple-500/12 px-1 py-px font-mono text-[8.5px] font-bold text-purple-300"
+                                >
+                                  {parsed.suffixes.length}S
+                                </span>
+                              )}
+                              {parsed && parsed.implicits.length > 0 && (
+                                <span className="rounded border border-sky-500/35 bg-sky-500/12 px-1 py-px font-mono text-[8.5px] font-bold text-sky-300">
+                                  {parsed.implicits.length} Imp
+                                </span>
+                              )}
+                              {parsed && parsed.runes.length > 0 && (
+                                <span className="rounded border border-emerald-500/35 bg-emerald-500/12 px-1 py-px font-mono text-[8.5px] font-bold text-emerald-300">
+                                  {parsed.runes.length} Rune
+                                </span>
+                              )}
+                            </div>
+                            {item ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setGearSlotExpansionOverride((prev) => ({
+                                    ...prev,
+                                    [slot]: !isExpanded,
+                                  }))
+                                }
+                                className="mt-0.5 flex w-full items-center gap-1 text-left"
+                              >
+                                {isExpanded ? (
+                                  <ChevronDown className="h-3 w-3 shrink-0 text-zinc-500" />
+                                ) : (
+                                  <ChevronRight className="h-3 w-3 shrink-0 text-zinc-500" />
+                                )}
+                                <div className="min-w-0">
+                                  <div className={cn('truncate text-xs font-semibold', rarityStyle.text)}>
+                                    {parsed?.name || item.name}
+                                  </div>
+                                  {(parsed?.baseType || item.baseType) &&
+                                    (parsed?.baseType || item.baseType) !== (parsed?.name || item.name) && (
+                                      <div className="truncate text-[10px] text-zinc-400">
+                                        {parsed?.baseType || item.baseType}
+                                      </div>
+                                    )}
+                                </div>
+                              </button>
+                            ) : (
+                              <div className="text-[11px] italic text-zinc-600">Empty slot</div>
+                            )}
+                          </div>
+                          <div className="flex shrink-0 items-center gap-1">
+                            {item && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void window.poetoolkit
+                                    .copyText(item.rawText)
+                                    .then(() => showToast(`Copied ${item.name} text`, 'success'))
+                                }
+                                title={`Copy ${item.name} item text`}
+                                className="rounded-md border border-zinc-800 bg-obsidian-950 p-1 text-zinc-400 hover:border-amber-500/50 hover:text-amber-200"
+                              >
+                                <Copy className="h-3 w-3" />
+                              </button>
+                            )}
                             <button
                               type="button"
-                              onClick={() => void handleUnequipSlot(slot)}
-                              title={`Clear ${slot}`}
-                              className="rounded-md border border-zinc-800 bg-obsidian-950 p-1 text-zinc-500 hover:border-red-500/40 hover:text-red-300"
+                              onClick={() => void pobEquipClipboardItem(slot)}
+                              title={`Equip clipboard item directly into ${slot}`}
+                              className="rounded-md border border-zinc-700 bg-obsidian-950 px-1.5 py-1 text-[10px] text-zinc-300 hover:border-emerald-500/50 hover:text-emerald-200"
                             >
-                              <Trash2 className="h-3 w-3" />
+                              Clip
                             </button>
-                          )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setPasteItemSlot(slot);
+                                setPasteItemText('');
+                              }}
+                              title={`Paste item text into ${slot}`}
+                              className="rounded-md border border-zinc-700 bg-obsidian-950 px-1.5 py-1 text-[10px] text-zinc-300 hover:border-amber-500/50 hover:text-amber-200"
+                            >
+                              Paste
+                            </button>
+                            {item && (
+                              <button
+                                type="button"
+                                onClick={() => void handleUnequipSlot(slot)}
+                                title={`Clear ${slot}`}
+                                className="rounded-md border border-zinc-800 bg-obsidian-950 p-1 text-zinc-500 hover:border-red-500/40 hover:text-red-300"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                              </button>
+                            )}
+                          </div>
                         </div>
+
+                        {item && parsed && isExpanded && <PobItemStatsBody details={parsed} />}
                       </div>
                     );
                   })}
@@ -1355,7 +1466,15 @@ export function PobPanel({ compactOverlay }: RendererPluginPanelProps) {
               </div>
             )}
 
-            {/* 4. SNAPSHOTS & NOTES */}
+            {/* 4. STEP-BY-STEP BUILD MIGRATION GUIDE */}
+            {subTab === 'migrate' && (
+              <PobMigrationGuide
+                targetBuild={pobActiveBuild}
+                targetSummary={pobActiveSummary}
+              />
+            )}
+
+            {/* 5. SNAPSHOTS & NOTES */}
             {subTab === 'snapshots' && (
               <div className="grid h-full grid-cols-12 gap-2.5 overflow-y-auto pr-1">
                 <div className="col-span-12 space-y-2 rounded-xl border border-zinc-800 bg-obsidian-900/80 p-3 lg:col-span-6">

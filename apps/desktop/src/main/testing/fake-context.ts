@@ -169,7 +169,12 @@ export async function createTestContext(options: TestContextOptions = {}) {
       createBuild: vi.fn(async () => ({})),
       saveBuild: vi.fn(async () => ({})),
       cloneBuild: vi.fn(async () => ({})),
-      deleteBuild: vi.fn(() => ({ builds: [], activeBuild: null, activeSummary: null })),
+      deleteBuild: vi.fn(async () => ({
+        builds: [],
+        activeBuild: null,
+        activeSummary: null,
+        deletedPlannerFiles: [],
+      })),
       setActiveBuild: vi.fn(async () => ({})),
       importBuild: vi.fn(async () => ({})),
       exportBuild: vi.fn(async () => ({ format: 'code' as const, payload: '' })),
@@ -199,6 +204,8 @@ export async function createTestContext(options: TestContextOptions = {}) {
       getArtReport: vi.fn(() => null),
       handleLevelUp: vi.fn(() => true),
       clearLearnedTrackedCharacter: anyMock(),
+      getMigrationProgress: vi.fn(() => []),
+      saveMigrationProgress: vi.fn((_key: string, ids: string[]) => ids),
       dispose: anyMock(),
     },
   };

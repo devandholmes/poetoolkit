@@ -216,6 +216,8 @@ export interface PobDeleteBuildResult {
   activeBuild: PobBuildDocument | null;
   /** Cached summary of the newly active build, or `null`. */
   activeSummary: PobCalculationSummary | null;
+  /** Basenames of synced `.build` files removed from PoE 2's `BuildPlanner` folder. */
+  deletedPlannerFiles?: string[];
 }
 
 /** Parameters for equipping an item into a PoB 2 build slot (`pob:equipItem`). */
@@ -717,6 +719,10 @@ export interface PoeToolkitDesktopApi {
   pobOpenBuildPlannerDir(): Promise<{ ok: boolean; error?: string }>;
   /** Clears any auto-learned character name from `Client.txt` level-up tracking. IPC: `pob:resetTrackedCharacter`. */
   pobResetTrackedCharacter(): Promise<void>;
+  /** Loads completed step IDs for a build migration plan. IPC: `pob:getMigrationProgress`. */
+  pobGetMigrationProgress(planKey: string): Promise<string[]>;
+  /** Persists completed step IDs for a build migration plan. IPC: `pob:saveMigrationProgress`. */
+  pobSaveMigrationProgress(planKey: string, completedStepIds: string[]): Promise<string[]>;
 
   /** Subscribes to overlay status changes. Event: `event:overlayStatus`. */
   onOverlayStatus(cb: (status: OverlayStatus) => void): () => void;

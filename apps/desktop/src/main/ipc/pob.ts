@@ -631,4 +631,28 @@ export function registerPobHandlers(ctx: MainContext): void {
   handleIpc('pob:resetTrackedCharacter', async () => {
     pob.clearLearnedTrackedCharacter();
   });
+
+  handleIpc(
+    'pob:getMigrationProgress',
+    async (_ev, planKey: string) => {
+      if (typeof planKey !== 'string' || !planKey.trim()) return [];
+      return pob.getMigrationProgress(planKey.trim().slice(0, 256));
+    },
+    (planKey) => ({ keyLen: typeof planKey === 'string' ? planKey.length : 0 }),
+  );
+
+  handleIpc(
+    'pob:saveMigrationProgress',
+    async (_ev, planKey: string, completedStepIds: string[]) => {
+      assertPobEnabled(ctx);
+      if (typeof planKey !== 'string' || !planKey.trim()) {
+        throw new Error('Invalid migration plan key.');
+      }
+      if (!Array.isArray(completedStepIds)) {
+        throw new Error('Invalid migration checklist payload.');
+      }
+      return pob.saveMigrationProgress(planKey.trim().slice(0, 256), completedStepIds);
+    },
+    (_planKey, ids) => ({ count: Array.isArray(ids) ? ids.length : 0 }),
+  );
 }

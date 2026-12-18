@@ -13,7 +13,7 @@ import path from 'node:path';
 import { POB_INGAME_BUILD_MAX_BYTES, sanitizeInGameBuildFilename } from '@poetoolkit/core';
 import type { IPlatformPaths } from './interfaces.js';
 
-const RETRYABLE_RENAME_CODES = new Set(['EPERM', 'EBUSY', 'EACCES', 'EEXIST']);
+const RETRYABLE_FS_CODES = new Set(['EPERM', 'EBUSY', 'EACCES', 'EEXIST']);
 
 /** Result of writing one `.build` file into PoE 2's `BuildPlanner` folder. */
 export interface BuildPlannerWriteResult {
@@ -74,13 +74,34 @@ async function renameAtomicWithRetry(src: string, dest: string, maxAttempts = 6)
       return;
     } catch (err) {
       const code = (err as NodeJS.ErrnoException)?.code;
-      if (attempt === maxAttempts || !code || !RETRYABLE_RENAME_CODES.has(code)) {
+      if (attempt === maxAttempts || !code || !RETRYABLE_FS_CODES.has(code)) {
         throw err;
       }
       await new Promise((resolve) => setTimeout(resolve, delayMs));
       delayMs = Math.min(delayMs * 2, 400);
     }
   }
+}
+
+async function unlinkWithRetry(targetPath: string, maxAttempts = 6): Promise<boolean> {
+  let delayMs = 40;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      await fs.promises.unlink(targetPath);
+      return true;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code;
+      if (code === 'ENOENT' || code === 'ENOTDIR') {
+        return false;
+      }
+      if (attempt === maxAttempts || !code || !RETRYABLE_FS_CODES.has(code)) {
+        throw err;
+      }
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+      delayMs = Math.min(delayMs * 2, 400);
+    }
+  }
+  return false;
 }
 
 /**
@@ -199,4 +220,46 @@ export async function listInGameBuildFiles(targetDir: string): Promise<BuildPlan
   }
   out.sort((a, b) => b.updatedAtMs - a.updatedAtMs);
   return out;
+}
+
+/**
+ * Deletes a single `.build` file inside `targetDir`, safely sanitizing `rawFilename` and refusing
+ * to touch directories or paths outside `targetDir`.
+ *
+ * Retries transient Windows file-lock errors (`EPERM`, `EBUSY`, `EACCES`) that can occur when
+ * PoE 2's live `BuildPlanner` watcher briefly reads the file. Missing files return `false`.
+ *
+ * @param targetDir - Target `BuildPlanner` directory.
+ * @param rawFilename - Build/stage name or `.build` basename to remove.
+ * @returns `true` if a regular `.build` file was deleted, or `false` if it did not exist (or was a directory).
+ * @throws `Error` when `rawFilename` resolves outside `targetDir` or a non-retryable I/O error occurs.
+ */
+export async function deleteInGameBuildFile(
+  targetDir: string,
+  rawFilename: string,
+): Promise<boolean> {
+  const resolvedDir = path.resolve(targetDir);
+  const filename = sanitizeInGameBuildFilename(rawFilename);
+  const destPath = path.resolve(resolvedDir, filename);
+
+  if (!destPath.startsWith(`${resolvedDir}${path.sep}`)) {
+    throw new Error(`Blocked unsafe .build delete path "${rawFilename}".`);
+  }
+
+  let stat: fs.Stats;
+  try {
+    stat = await fs.promises.lstat(destPath);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (code === 'ENOENT' || code === 'ENOTDIR') {
+      return false;
+    }
+    throw err;
+  }
+
+  if (!stat.isFile()) {
+    return false;
+  }
+
+  return unlinkWithRetry(destPath);
 }

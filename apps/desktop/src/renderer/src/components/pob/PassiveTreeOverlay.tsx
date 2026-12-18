@@ -37,7 +37,9 @@ export function PassiveTreeOverlay() {
     pobTreeGraph,
     pobTreeLoading,
     pobTreeError,
+    pobTreeCompareOverride,
     setPobTreeOverlayOpen,
+    setPobTreeCompareOverride,
     pobLoadTreeGraph,
     pobSelectBuild,
     pobEditPassiveTree,
@@ -153,13 +155,28 @@ export function PassiveTreeOverlay() {
             </select>
           )}
 
+          {pobTreeCompareOverride && (
+            <div className="inline-flex items-center gap-1.5 rounded-lg border border-fuchsia-500/45 bg-fuchsia-500/15 px-2 py-1 text-[10px] font-semibold text-fuchsia-200">
+              <span>Diff: {pobTreeCompareOverride.label}</span>
+              <button
+                type="button"
+                onClick={() => setPobTreeCompareOverride(null)}
+                title="Clear migration diff"
+                className="rounded p-0.5 text-fuchsia-300 hover:bg-fuchsia-500/25 hover:text-white"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </div>
+          )}
+
           {pobActiveBuild && pobActiveBuild.treeSpecs.length > 1 && (
             <select
               aria-label="Compare against spec"
               value={compareSpecIdx === null ? '' : String(compareSpecIdx)}
-              onChange={(e) =>
-                setCompareSpecIdx(e.target.value === '' ? null : Number(e.target.value))
-              }
+              onChange={(e) => {
+                setPobTreeCompareOverride(null);
+                setCompareSpecIdx(e.target.value === '' ? null : Number(e.target.value));
+              }}
               className="rounded-lg border border-zinc-700 bg-obsidian-900 px-2 py-1 text-[11px] text-zinc-200 focus:outline-none"
             >
               <option value="">Diff Spec: None</option>
@@ -288,9 +305,11 @@ export function PassiveTreeOverlay() {
             weaponSet1Nodes={weaponSet1Nodes}
             weaponSet2Nodes={weaponSet2Nodes}
             compareSpecNodes={
-              compareSpecIdx !== null
-                ? pobActiveBuild?.treeSpecs[compareSpecIdx]?.nodes
-                : undefined
+              pobTreeCompareOverride
+                ? pobTreeCompareOverride.nodes
+                : compareSpecIdx !== null
+                  ? pobActiveBuild?.treeSpecs[compareSpecIdx]?.nodes
+                  : undefined
             }
             rootNodeIds={rootNodeIds}
             buildId={pobActiveBuild?.id}
