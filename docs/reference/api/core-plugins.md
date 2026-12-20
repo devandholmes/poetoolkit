@@ -51,6 +51,11 @@ See {doc}`/reference/errors` for the full catalog of codes.
 ```{tsapi} packages/core/src/plugins/snapshots.ts
 ```
 
+## Local session events
+
+```{tsapi} packages/core/src/addons/session.ts
+```
+
 ## Built-in plugins
 
 ```{tsapi} packages/core/src/plugins/builtins.ts
