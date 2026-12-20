@@ -37,6 +37,24 @@ beforeEach(async () => {
 });
 afterEach(() => { vi.restoreAllMocks(); t.cleanup(); });
 
+it('accepts only manual controls and clears the session on disable', async () => {
+  const { subscribeBridgeEvents } = await import('../bridge-events.js');
+  subscribeBridgeEvents(t.ctx);
+  const sender = t.window.webContents;
+  const session = (action: unknown) => ipcHandlers.get('addons:session')!({
+    sender, senderFrame: Reflect.get(sender, 'mainFrame'),
+  }, action);
+  await expect(session('zone.entered')).rejects.toThrow('INVALID_COMMAND');
+  await session('session.started');
+  t.emitGameLog({ type: 'zone-entered', zoneName: 'Clearfell', timestamp: 't' });
+  await session('player.died');
+  expect(await session('read')).toMatchObject({ deaths: 1, history: [{ zone: 'Clearfell' }] });
+  await t.ctx.registry.setEnabled('community-addons', false);
+  await expect(session('read')).rejects.toThrow('ACCESS_DENIED');
+  await t.ctx.registry.setEnabled('community-addons', true);
+  expect(await session('read')).toBeNull();
+});
+
 it('binds the preview to the window, revision and original contents', async () => {
   await expect(request({ action: 'list' }, { ...t.window.webContents })).rejects.toThrow('ACCESS_DENIED');
   await expect(request({ action: 'preview', path: 'unexpected' })).rejects.toThrow('INVALID_COMMAND');

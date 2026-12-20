@@ -50,6 +50,8 @@ export interface MainServices {
 
 /** Mutable runtime state shared by the Main-process modules and sent in `app:getInitialState`. */
 export interface MainRuntimeState {
+  /** Explicitly started local trackers, cleared when Community Addons is disabled. */
+  addonSession?: import('@poetoolkit/core').Session | null;
   /** Zone from the last `zone-entered` `Client.txt` event, or `null` before the first one. */
   currentZone: string | null;
   /** Character level from the last `level-up` `Client.txt` event, or `null` before the first one. */

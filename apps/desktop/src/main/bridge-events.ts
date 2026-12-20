@@ -5,7 +5,7 @@
  * @module
  */
 import type { BrowserWindow } from 'electron';
-import { findAutoOpenTrigger, type ToolModuleId } from '@poetoolkit/core';
+import { applySession, findAutoOpenTrigger, type ToolModuleId } from '@poetoolkit/core';
 import type { GameLogEvent } from '@poetoolkit/native-os';
 import { sendToRenderer, type MainContext } from './context.js';
 import type { HotkeyTriggeredEvent } from './ipc-contract.js';
@@ -74,6 +74,9 @@ export function subscribeBridgeEvents(ctx: MainContext): void {
     ctx.log('info', 'GAMELOG', event.type, logMeta as unknown as Record<string, unknown>);
     if (event.type === 'zone-entered') {
       ctx.state.currentZone = event.zoneName;
+      if (ctx.state.addonSession) {
+        ctx.state.addonSession = applySession(ctx.state.addonSession, { type: 'zone.entered', zone: event.zoneName }, Date.now());
+      }
     } else if (event.type === 'level-up') {
       // Client.txt also logs party members' level-ups; only the player's own character counts.
       // PobService returns undefined when the plugin is disabled (zero side effects).
@@ -81,6 +84,9 @@ export function subscribeBridgeEvents(ctx: MainContext): void {
       const levelUp = isOwnCharacter !== undefined ? { ...event, isOwnCharacter } : event;
       event = levelUp;
       if (isOwnCharacter) {
+        if (ctx.state.addonSession) {
+          ctx.state.addonSession = applySession(ctx.state.addonSession, { type: 'player.levelled', level: levelUp.level }, Date.now());
+        }
         ctx.state.characterLevel = {
           characterName: levelUp.characterName,
           className: levelUp.className,

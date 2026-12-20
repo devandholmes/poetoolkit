@@ -47,3 +47,4 @@ export * from './pob/smoke-build.js';
 export * from './modules/manifest.js';
 export * from './addons/routes.js';
 export * from './addons/commands.js';
+export * from './addons/session.js';
