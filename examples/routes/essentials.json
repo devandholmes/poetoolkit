@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "id": "essentials-clearfell",
+  "version": "1.0.0",
+  "name": "Clearfell essentials",
+  "requiresHostApi": 1,
+  "permissions": [
+    "zone.read"
+  ],
+  "cards": [
+    {
+      "id": "clearfell",
+      "zone": "Clearfell",
+      "title": "Before leaving Clearfell",
+      "items": [
+        {
+          "id": "beira",
+          "text": "Defeat Beira"
+        },
+        {
+          "id": "reward",
+          "text": "Collect the reward"
+        }
+      ]
+    }
+  ]
+}
