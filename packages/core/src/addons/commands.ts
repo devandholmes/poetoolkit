@@ -28,7 +28,7 @@ export const AddonCommandSchema = z.union([
   z.strictObject({
     ...target,
     /** Grant enables matching for this version, revoke clears consent. */
-    action: z.enum(['grant', 'disable', 'revoke', 'remove', 'rollback', 'reset', 'layout']),
+    action: z.enum(['grant', 'disable', 'revoke', 'remove', 'rollback', 'reset', 'layout', 'first']),
   }),
   z.strictObject({
     ...target,

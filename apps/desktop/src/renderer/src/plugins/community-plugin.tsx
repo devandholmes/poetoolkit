@@ -6,6 +6,13 @@ import { PluginErrorBoundary } from '../components/PluginErrorBoundary.js';
 import { defineRendererPlugin } from './types.js';
 
 const button = 'rounded border border-zinc-700 px-2 py-1 text-xs text-zinc-200 hover:border-amber-400 disabled:opacity-40';
+const confirmations = {
+  remove: 'Delete this route, its backup and all progress?',
+  rollback: 'Restore saved progress and discard edits since updating?',
+  reset: 'Clear completed objectives?',
+  layout: 'Reset positions and show hidden items?',
+};
+type Confirmation = { action: keyof typeof confirmations; id: string; revision: number };
 const notices: Record<string, string> = {
   INVALID_PACKAGE: 'Choose a valid route JSON file up to 256 KiB.',
   INVALID_STORAGE: 'Saved routes could not be read. The inventory has been left untouched.',
@@ -22,8 +29,9 @@ function Manager() {
   const zone = useToolkitStore(s => s.currentZone);
   const [view, setView] = useState<AddonView>();
   const [busy, setBusy] = useState(false);
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [notice, setNotice] = useState('');
-  const [confirm, setConfirm] = useState<AddonCommand>();
+  const [confirm, setConfirm] = useState<Confirmation>();
   useEffect(() => {
     let mounted = true;
     window.poetoolkit.addons({ action: 'list' }).then(result => {
@@ -89,6 +97,8 @@ function Manager() {
             <button className={button} onClick={() => run({ action: enabled ? 'disable' : 'grant', id, revision })}>
               {enabled ? 'Disable' : grant ? 'Enable' : 'Allow local zone matching and enable'}
             </button>
+            {enabled && view.entries[0].route.id !== id &&
+              <button className={button} onClick={() => run({ action: 'first', id, revision })}>Show first</button>}
             {grant && <button className={button} onClick={() => run({ action: 'revoke', id, revision })}>Revoke</button>}
             {(['reset', 'layout', 'rollback', 'remove'] as const).map(action =>
               (action !== 'rollback' || backup) && <button key={action} className={button}
@@ -96,14 +106,21 @@ function Manager() {
                 {{ reset: 'Reset progress', layout: 'Reset layout', rollback: 'Roll back to ' + backup?.route.version, remove: 'Remove' }[action]}
               </button>)}
           </div>
-          {confirm && 'id' in confirm && confirm.id === id && <div className="space-x-2 text-amber-300">
-            <p>{{ remove: 'Delete this route, its backup and all progress?', rollback: 'Restore saved progress and discard edits since updating?', reset: 'Clear completed objectives?', layout: 'Reset positions and show hidden items?' }[confirm.action as 'remove' | 'rollback' | 'reset' | 'layout']}</p>
+          {confirm?.id === id && <div className="space-x-2 text-amber-300">
+            <p>{confirmations[confirm.action]}</p>
             <button className={button} onClick={() => run(confirm)}>Confirm</button>
             <button className={button} onClick={() => setConfirm(undefined)}>Cancel</button>
           </div>}
-          {route.cards.map(card => <details key={card.id} open={matches.includes(card)} className="border-t border-zinc-800 pt-2">
+          {route.cards.map(card => {
+            const key = id + ':' + card.id;
+            const open = expanded[key] ?? matches[0] === card;
+            return <details key={card.id} open={open}
+              onToggle={e => {
+                const value = e.currentTarget.open;
+                if (value !== open) setExpanded(old => ({ ...old, [key]: value }));
+              }} className="border-t border-zinc-800 pt-2">
             <summary className="cursor-pointer break-words">{card.zone} · {card.title}</summary>
-            {card.items.map(item => {
+            {open && card.items.map(item => {
               const key = card.id + ':' + item.id;
               const target = { id, revision, card: card.id, item: item.id };
               const hidden = progress.hidden.includes(key);
@@ -113,7 +130,7 @@ function Manager() {
                 <button className={button} onClick={() => run({ ...target, action: 'hidden', value: !hidden })}>{hidden ? 'Show' : 'Hide'}</button>
               </div>;
             })}
-            <label className="text-xs">HUD position
+            {open && <label className="text-xs">HUD position
               <select className="ml-2 rounded bg-zinc-800 p-1" value={progress.positions[card.id]?.join(',') ?? ''}
                 onChange={e => {
                   const [x, y] = e.target.value.split(',').map(Number);
@@ -123,8 +140,9 @@ function Manager() {
                 {['Top left', 'Top right', 'Bottom left', 'Bottom right'].map((name, i) =>
                   <option key={name} value={[i % 2, Math.floor(i / 2)].join(',')}>{name}</option>)}
               </select>
-            </label>
-          </details>)}
+            </label>}
+          </details>;
+          })}
         </article>;
       })}
     </fieldset>
@@ -139,7 +157,7 @@ function RouteHud() {
   useEffect(() => {
     let live = true;
     if (visible && zone) window.poetoolkit.addonCards().then(cards => {
-      if (live) setView({ zone, cards });
+      if (live) setView({ zone, cards: cards.slice(0, 3) });
     }).catch(() => { if (live) setView(undefined); });
     return () => { live = false; };
   }, [zone, visible]);

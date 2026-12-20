@@ -7,6 +7,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+
+- Opt-in Community Addons for local campaign routes, independent updates and rollback, plus an offline validator.
 - **Path of Building (PoE 2) plugin (`pob`)**: headless upstream `PathOfBuilding-PoE2` Lua engine in an isolated worker, build import/export (codes, XML, `pobb.in`), clipboard upgrade deltas, passive tree overlay, and Next Passive Nodes HUD, with a GitHub Releases runtime updater and a bundled offline snapshot.
 - PoB runtime updater hardening: one update operation at a time; conditional `If-None-Match` release checks with rate-limit reporting and request timeouts; downloads streamed to disk with a stall timeout, byte cap, and final-host allowlist; asynchronous extraction off the Main thread's critical path with per-entry/total size caps and CRC-32 checks; every extracted file verified against upstream `manifest.xml` SHA-1s; commit SHA recorded per version (SQLite schema v3); Windows-safe swaps that retry `EPERM`/`EBUSY` renames and never delete the live runtime; stale work folders swept at startup; rollback that keeps the previous version when the target fails to start.
 - PoB Lua engine: requests run one at a time with timeouts measured from dispatch, a hung or crashed worker is recycled instead of wedging the engine, hover previews are coalesced latest-wins, and workers run with V8 heap limits.

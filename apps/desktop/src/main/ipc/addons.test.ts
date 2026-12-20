@@ -137,6 +137,40 @@ it('shows granted matching objectives only and never auto-completes them', async
   expect(await cards()).toEqual([]);
 });
 
+it('caps the HUD, prioritises a fourth route and isolates identical objective IDs', async () => {
+  const sender = t.window.webContents;
+  const cards = () => ipcHandlers.get('addons:cards')!({ sender, senderFrame: Reflect.get(sender, 'mainFrame') });
+  t.ctx.state.currentZone = 'Clearfell';
+  for (const suffix of ['aa', 'bb', 'cc', 'dd']) {
+    await request(await stage({ ...route, id: suffix }));
+    await change('grant', { id: suffix });
+  }
+  await change('done', { id: 'aa', card: 'clearfell', item: 'beira', value: true });
+  expect(await cards()).toHaveLength(3);
+  await change('first', { id: 'dd' });
+  expect(await cards()).toMatchObject([
+    { key: 'dd:clearfell', items: [{ done: false }, { done: false }] },
+    { key: 'aa:clearfell', items: [{ done: true }, { done: false }] },
+    { key: 'bb:clearfell' },
+  ]);
+});
+
+it('rejects changed origins, child frames and stale previews', async () => {
+  const sender = t.window.webContents;
+  const frame = Reflect.get(sender, 'mainFrame');
+  const call = ipcHandlers.get('addons:request')!;
+  await expect(call({ sender, senderFrame: { ...frame } }, { action: 'list' })).rejects.toThrow('ACCESS_DENIED');
+  const trusted = frame.url;
+  frame.url = 'https://example.org/';
+  await expect(list()).rejects.toThrow('ACCESS_DENIED');
+  frame.url = trusted;
+  const commit = await stage();
+  await request({ action: 'cancel' });
+  await expect(request(commit)).rejects.toThrow('INVALID_PREVIEW');
+  dialog.showOpenDialog.mockResolvedValueOnce({ canceled: true });
+  expect((await request({ action: 'preview' })).preview).toBeUndefined();
+});
+
 it('leaves unknown storage formats untouched', async () => {
   t.ctx.localDb.setJson(key, { version: 2 });
   await expect(list()).rejects.toThrow('INVALID_STORAGE');

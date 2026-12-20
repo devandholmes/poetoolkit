@@ -50,6 +50,10 @@ Core host hotkeys: `Shift+F9` (Toggle HUD / Interactive) and `Shift+F10` (Open S
 
 ---
 
+## Community Addons
+
+Enable Community Addons in Settings to import local campaign checklists. See the [route guide](docs/guide/community-addons.md) for two examples, the permission model and the offline author kit.
+
 ## Extending PoEToolkit (Build Your Own Plugin)
 
 Adding a new plugin requires **zero rewrites to the overlay shell, Settings tab bar, or SQLite persistence layer**:
