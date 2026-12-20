@@ -282,16 +282,20 @@ export class LocalSqliteStore {
    *
    * @typeParam T - Expected value type (not validated; validate with Zod if it crosses a trust boundary).
    * @param key - State key.
+   * @param strict - Throw on invalid stored JSON so recovery never overwrites it.
    * @returns The parsed value, or `null` when missing or unparsable.
    */
-  getJson<T>(key: string): T | null {
+  getJson<T>(key: string, strict = false): T | null {
     const row = this.db
       .prepare('SELECT value_json FROM kv_state WHERE key = ?')
       .get(key) as { value_json: string } | undefined;
     if (!row) return null;
     try {
-      return JSON.parse(row.value_json) as T;
+      const value = JSON.parse(row.value_json) as T;
+      if (strict && value === null) throw Error();
+      return value;
     } catch {
+      if (strict) throw Error('INVALID_STORED_JSON');
       return null;
     }
   }

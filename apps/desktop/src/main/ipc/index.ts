@@ -5,6 +5,7 @@
  * @module
  */
 import type { MainContext } from '../context.js';
+import { registerAddonHandlers } from './addons.js';
 import { registerAppHandlers } from './app.js';
 import { registerCodexHandlers } from './codex.js';
 import { registerMarketHandlers } from './market.js';
@@ -28,6 +29,7 @@ export { createHandleIpc, type HandleIpc } from './handle-ipc.js';
  */
 export function registerIpcHandlers(ctx: MainContext): void {
   registerAppHandlers(ctx);
+  registerAddonHandlers(ctx);
   registerPluginHandlers(ctx);
   registerStorageHandlers(ctx);
   registerUpdaterHandlers(ctx);

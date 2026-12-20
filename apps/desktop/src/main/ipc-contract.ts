@@ -447,6 +447,16 @@ export interface PluginMutationResult {
  * `preload/index.ts`.
  */
 export interface PoeToolkitDesktopApi {
+  /** Fetch only granted, visible cards for the current game zone. */
+  addonCards(): Promise<Array<{
+    key: string;
+    name: string;
+    title: string;
+    position?: [number, number];
+    items: Array<{ text: string; done: boolean }>;
+  }>>;
+  /** Submit a validated local addon command. */
+  addons(command: import('@poetoolkit/core').AddonCommand): Promise<import('@poetoolkit/core').AddonView>;
   /** Loads everything needed to hydrate the renderer store. IPC: `app:getInitialState`. */
   getInitialState(): Promise<InitialAppState>;
   /**

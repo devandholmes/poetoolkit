@@ -97,6 +97,7 @@ export const DEFAULT_PANEL_LAYOUTS: Record<OverlayPanelId, PanelLayoutConfig> = 
     width: 680,
     height: 560,
   },
+  'community-addons': { anchor: 'center', width: 680, height: 580 },
   pob: {
     anchor: 'center',
     width: 860,
@@ -117,6 +118,7 @@ export const PANEL_SIZE_LIMITS: Record<
   'price-check': { minWidth: 360, minHeight: 380, maxWidth: 920, maxHeight: 1080 },
   'regex-builder': { minWidth: 500, minHeight: 420, maxWidth: 1120, maxHeight: 980 },
   'item-lookup': { minWidth: 460, minHeight: 380, maxWidth: 1040, maxHeight: 940 },
+  'community-addons': { minWidth: 440, minHeight: 360, maxWidth: 1024, maxHeight: 960 },
   pob: { minWidth: 560, minHeight: 440, maxWidth: 1400, maxHeight: 1040 },
   settings: { minWidth: 560, minHeight: 440, maxWidth: 1120, maxHeight: 980 },
 };

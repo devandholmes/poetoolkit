@@ -1,5 +1,5 @@
 /**
- * The three plugins that ship with PoEToolkit, their configuration schemas, and the factory
+ * The plugins that ship with PoEToolkit, their configuration schemas, and the factory
  * that registers them.
  *
  * Each plugin follows the same pattern: a Zod `...ConfigSchema` (every field defaulted and
@@ -180,6 +180,25 @@ export const WIKI_LOOKUP_PLUGIN = definePlugin<WikiLookupPluginConfig>({
   defaultConfig: DEFAULT_WIKI_LOOKUP_PLUGIN_CONFIG,
 });
 
+const communitySchema = z.strictObject({});
+
+/** Opt-in host for locally installed, data-only routes. */
+export const COMMUNITY_PLUGIN = definePlugin({
+  manifest: {
+    id: 'community-addons',
+    name: 'Community Addons',
+    shortLabel: 'Addons',
+    description: 'Import local campaign checklists and show objectives for the current zone.',
+    version: POETOOLKIT_VERSION,
+    author: 'PoEToolkit',
+    category: 'knowledge',
+    defaultEnabled: false,
+    permissions: ['game-log', 'overlay-hud'],
+  },
+  configSchema: communitySchema,
+  defaultConfig: communitySchema.parse({}),
+});
+
 /**
  * Every built-in plugin, in registration (and therefore navigation) order.
  *
@@ -192,6 +211,7 @@ export const BUILTIN_PLUGINS: ReadonlyArray<AnyPluginDefinition> = [
   REGEX_SEARCH_PLUGIN,
   WIKI_LOOKUP_PLUGIN,
   POB_PLUGIN,
+  COMMUNITY_PLUGIN,
 ];
 
 /**
