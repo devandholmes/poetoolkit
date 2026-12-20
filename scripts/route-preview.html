@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>PoE Toolkit | Route editor</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101419;color:#e3e7ec;font:16px/1.55 system-ui,sans-serif;color-scheme:dark}
+main{max-width:920px;margin:7vh auto;padding:24px}header{border-bottom:1px solid #39424d;padding-bottom:22px}
+small{font:600 12px system-ui;letter-spacing:.16em;color:#ecbc77}h1,h2{font-family:Georgia,serif;font-weight:400;margin:8px 0}
+h1{font-size:clamp(32px,6vw,52px)}h2{font-size:24px;color:#f4d29d}p{margin:8px 0;color:#adbac9}
+.grid{display:grid;grid-template-columns:minmax(230px,2fr) minmax(0,3fr);gap:24px;margin-top:28px}
+article,aside{border-radius:10px;background:#1a212a;padding:22px;border:1px solid #354252;overflow-wrap:anywhere}
+aside{align-self:start}article{border-top:2px solid #d7a764;margin-bottom:16px;background:#171c22}
+button,select,input[type=text],input[type=file]{font:inherit;padding:10px;border:1px solid #546070;background:#101419;border-radius:6px;width:100%;margin:8px 0 16px}
+button{color:#f0cb91;cursor:pointer}button:hover{border-color:currentColor}label{display:block;margin:10px 0}
+input[type=checkbox]{accent-color:#eabb79;margin-right:10px}label:has(:checked){text-decoration:line-through;color:#97a6b3}
+button:disabled{opacity:.45;cursor:default}#download{background:#eabc7b;color:#151a20;font-weight:600}
+#fields,.row{display:flex;align-items:end;gap:12px;flex-wrap:wrap}
+#fields label,.row label{flex:1 1 190px;margin:0}.row button{width:auto}
+#editor{margin-top:24px}summary{cursor:pointer;color:#ecbc77;font-weight:600}
+#status{color:#9edbb0}#status.error,#notice{color:#f2a694}@media(max-width:650px){.grid{grid-template-columns:1fr}main{margin:0;padding:16px}}
+</style>
+<main>
+<header><small>POE TOOLKIT &nbsp; / &nbsp; OFFLINE STUDIO</small><h1>Campaign Navigator</h1>
+<p>Choose a template or open a local file. Edit the checklist, simulate a zone and export your route.</p></header>
+<div class="grid"><aside>
+<label for="sample">Templates</label><select id="sample"></select><button id="open">Use template</button>
+<label for="file">Open a route</label><input type="file" id="file" accept=".json">
+<p role="alert" id="notice"></p>
+<label for="zone">Simulated zone</label><select id="zone"></select>
+<button id="reset">Reset progress</button>
+<p>Preview shows up to three cards and five steps per card.</p>
+</aside><section><small>HUD PREVIEW</small><p id="title"></p><div id="cards" aria-live="polite"></div></section></div>
+<article id="editor"><h2>Route editor</h2><p>Use a unique lowercase ID with 2 to 49 letters, digits or hyphens. Increase the version when updating an installed route.</p>
+<div id="fields"></div><label for="card">Edit card</label><select id="card"></select>
+<div id="panel"></div><p role="status" id="status"></p><button id="download">Export JSON</button></article>
+</main>
+<script>/* SDK */</script>
+<script>
+const el = id => document.getElementById(id);
+const done = new Set();
+let route;
+function show() {
+  const target = el('cards');
+  target.replaceChildren();
+  const matches = Toolkit.matchingCards(route, el('zone').value);
+  if (!matches.length) target.textContent = 'No matching cards';
+  for (const card of matches.slice(0, 3)) {
+    const article = document.createElement('article');
+    const heading = document.createElement('h2');
+    heading.textContent = card.title;
+    article.append(heading);
+    for (const item of card.items.slice(0, 5)) {
+      const key = card.id + ':' + item.id;
+      const row = document.createElement('label');
+      const check = document.createElement('input');
+      check.type = 'checkbox';
+      check.checked = done.has(key);
+      check.onchange = () => check.checked ? done.add(key) : done.delete(key);
+      row.append(check, item.text);
+      article.append(row);
+    }
+    target.append(article);
+  }
+}
+function preview(zone) {
+  el('title').textContent = route.name + ' / v' + route.version;
+  el('zone').replaceChildren(...Array.from(new Set(route.cards.map(c => c.zone)), z => new Option(z, z)), new Option('Outside this route', ''));
+  el('zone').value = zone;
+  show();
+}
+el('reset').onclick = () => { done.clear(); show(); };
+el('zone').onchange = show;
+el('file').onchange = async () => {
+  const file = el('file').files[0];
+  if (!file) return;
+  el('file').disabled = true;
+  try {
+    if (file.size > Toolkit.ROUTE_LIMIT) throw Error();
+    const next = Toolkit.decodeRoute(new Uint8Array(await file.arrayBuffer()));
+    if (discard()) load(next, true);
+    el('notice').textContent = '';
+  } catch {
+    el('notice').textContent = 'Invalid route. The previous preview is still visible.';
+  } finally {
+    el('file').disabled = false;
+    el('file').value = '';
+  }
+};
+let dirty = false;
+let selected = 0;
+let baseline;
+const discard = () => !dirty || confirm('Discard changes that have not been exported?');
+const bytes = value => new TextEncoder().encode(JSON.stringify(value, null, 2) + '\n');
+function validate() {
+  const data = bytes(route);
+  let problem = '';
+  try {
+    Toolkit.decodeRoute(data);
+    if (baseline && route.id === baseline.id && JSON.stringify(route) !== JSON.stringify(baseline)) {
+      const previous = baseline.version.split('.').map(Number);
+      const diff = route.version.split('.').map((v, i) => Number(v) - previous[i]).find(v => v);
+      if (!(diff > 0)) problem = 'Increase the version for an update or choose a new route ID.';
+    }
+  } catch {
+    problem = data.length > Toolkit.ROUTE_LIMIT ? 'Route exceeds 256 KiB.' :
+      'Check the route ID, three-part version and all cards. Text cannot be blank or have surrounding spaces.';
+  }
+  el('download').disabled = !!problem;
+  el('status').textContent = problem || 'Valid route / ' + data.length + ' bytes';
+  el('status').className = problem ? 'error' : '';
+  return !problem;
+}
+function field(parent, caption, object, property, max, refresh) {
+  const label = document.createElement('label');
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.maxLength = max;
+  input.value = object[property];
+  input.oninput = () => {
+    object[property] = input.value;
+    dirty = true;
+    refresh();
+    validate();
+  };
+  label.append(caption, input);
+  parent.append(label);
+}
+function control(parent, label, disabled, action) {
+  const button = document.createElement('button');
+  button.textContent = label;
+  button.disabled = disabled;
+  button.onclick = action;
+  parent.append(button);
+}
+function nextId(prefix, rows) {
+  let i = 1;
+  while (rows.some(row => row.id === prefix + i)) i++;
+  return prefix + i;
+}
+function refreshEditor() {
+  const card = route.cards[selected];
+  el('card').replaceChildren(...route.cards.map((c,i) => new Option((i+1) + '. ' + c.title, i)));
+  el('card').value = String(selected);
+  preview(card.zone);
+  validate();
+}
+function change() {
+  dirty = true;
+  edit();
+}
+function edit() {
+  const card = route.cards[selected];
+  const fields = el('fields');
+  fields.replaceChildren();
+  field(fields, 'Route name', route, 'name', 160, refreshEditor);
+  field(fields, 'Route ID', route, 'id', 49, refreshEditor);
+  field(fields, 'Version', route, 'version', 17, refreshEditor);
+  const panel = el('panel');
+  panel.replaceChildren();
+  field(panel, 'Exact zone name', card, 'zone', 160, refreshEditor);
+  field(panel, 'Card title', card, 'title', 160, refreshEditor);
+  card.items.forEach((item, i) => {
+    const row = document.createElement('div');
+    row.className = 'row';
+    field(row, 'Objective ' + (i+1), item, 'text', 320, refreshEditor);
+    control(row, 'Move up', !i, () => {
+      card.items.splice(i-1, 0, ...card.items.splice(i, 1));
+      change();
+    });
+    control(row, 'Remove', card.items.length === 1, () => {
+      if (!confirm('Remove this objective?')) return;
+      card.items.splice(i, 1);
+      change();
+    });
+    panel.append(row);
+  });
+  control(panel, 'Add objective', card.items.length >= 20, () => {
+    card.items.push({ id: nextId('step-', [...card.items, ...(baseline?.cards.find(c => c.id === card.id)?.items ?? [])]), text: 'New objective' });
+    change();
+  });
+  control(panel, 'Add card', route.cards.length >= 100, () => {
+    selected = route.cards.length;
+    route.cards.push({ id: nextId('card-', [...route.cards, ...(baseline?.cards ?? [])]), zone: 'New zone', title: 'New card', items: [{ id: 'step-1', text: 'New objective' }] });
+    change();
+  });
+  control(panel, 'Remove card', route.cards.length === 1, () => {
+    if (!confirm('Remove this card and its objectives?')) return;
+    route.cards.splice(selected, 1);
+    selected = Math.max(0, selected - 1);
+    change();
+  });
+  refreshEditor();
+}
+el('card').onchange = () => { selected = Number(el('card').value); edit(); };
+el('download').onclick = () => {
+  if (!validate()) return;
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob([bytes(route)], { type: 'application/json' }));
+  link.download = 'route-' + route.id + '-' + route.version + '.json';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+  baseline = JSON.parse(JSON.stringify(route));
+  dirty = false;
+};
+function load(next, imported = false) {
+  route = next;
+  baseline = imported ? JSON.parse(JSON.stringify(next)) : undefined;
+  selected = 0;
+  dirty = false;
+  done.clear();
+  el('notice').textContent = '';
+  edit();
+}
+const samples = /* EXAMPLE */;
+el('sample').replaceChildren(...samples.map((s,i) => new Option(s.name, i)));
+el('open').onclick = () => {
+  if (discard()) load(JSON.parse(JSON.stringify(samples[el('sample').value])));
+};
+window.addEventListener('beforeunload', event => {
+  if (dirty) { event.preventDefault(); event.returnValue = true; }
+});
+load(JSON.parse(JSON.stringify(samples[0])));
+</script></html>

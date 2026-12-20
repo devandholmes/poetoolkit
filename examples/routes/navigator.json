@@ -1,0 +1,46 @@
+{
+  "schemaVersion": 1,
+  "id": "campaign-navigator",
+  "version": "1.0.0",
+  "name": "Campaign Navigator / Clearfell",
+  "requiresHostApi": 1,
+  "permissions": [
+    "zone.read"
+  ],
+  "cards": [
+    {
+      "id": "clearfell",
+      "zone": "Clearfell",
+      "title": "Clearfell objectives",
+      "items": [
+        {
+          "id": "beira",
+          "text": "Defeat Beira"
+        },
+        {
+          "id": "reward",
+          "text": "Collect the reward"
+        }
+      ]
+    },
+    {
+      "id": "camp",
+      "zone": "Clearfell Encampment",
+      "title": "Prepare for the next area",
+      "items": [
+        {
+          "id": "gear",
+          "text": "Compare new equipment with your current gear"
+        },
+        {
+          "id": "stash",
+          "text": "Store items you want to keep"
+        },
+        {
+          "id": "skills",
+          "text": "Review skills and support gems"
+        }
+      ]
+    }
+  ]
+}

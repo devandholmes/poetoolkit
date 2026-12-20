@@ -38,6 +38,7 @@ export const shell = { openExternal: anyMock() };
 /** Mock of `electron.app` (unpackaged). */
 export const app = {
   quit: anyMock(),
+  exit: anyMock(),
   isPackaged: false,
   getVersion: vi.fn(() => '0.0.0-test'),
   getAppPath: vi.fn(() => '/nonexistent-app'),
