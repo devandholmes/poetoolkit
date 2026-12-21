@@ -455,6 +455,8 @@ export interface PoeToolkitDesktopApi {
     position?: [number, number];
     items: Array<{ text: string; done: boolean }>;
   }>>;
+  /** Read or update the trusted in-memory trackers. */
+  addonSession(action: import('@poetoolkit/core').SessionAction): Promise<import('@poetoolkit/core').Session | null>;
   /** Submit a validated local addon command. */
   addons(command: import('@poetoolkit/core').AddonCommand): Promise<import('@poetoolkit/core').AddonView>;
   /** Loads everything needed to hydrate the renderer store. IPC: `app:getInitialState`. */

@@ -188,7 +188,7 @@ export const COMMUNITY_PLUGIN = definePlugin({
     id: 'community-addons',
     name: 'Community Addons',
     shortLabel: 'Addons',
-    description: 'Import local campaign checklists and show objectives for the current zone.',
+    description: 'Show local campaign checklists, record deaths and time map runs.',
     version: POETOOLKIT_VERSION,
     author: 'PoEToolkit',
     category: 'knowledge',

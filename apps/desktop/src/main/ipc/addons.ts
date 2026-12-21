@@ -4,7 +4,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { dialog, type IpcMainInvokeEvent } from 'electron';
 import {
-  AddonCommandSchema, COMMUNITY_PLUGIN, InstallationSchema, ROUTE_LIMIT,
+  applySession, sessionActions, type SessionAction, AddonCommandSchema, COMMUNITY_PLUGIN, InstallationSchema, ROUTE_LIMIT,
   compareVersions, decodeRoute, reconcile, matchingCards, type AddonView, type Installation,
 } from '@poetoolkit/core';
 import type { MainContext } from '../context.js';
@@ -77,7 +77,20 @@ export function registerAddonHandlers(ctx: MainContext): void {
   const active = () => ctx.registry.isEnabled(COMMUNITY_PLUGIN.manifest.id);
   const cancel = () => { generation++; clearTimeout(expiry); pending = undefined; };
   ctx.registry.onChange(() => {
-    if (!active()) cancel();
+    if (!active()) {
+      cancel();
+      ctx.state.addonSession = null;
+    }
+  });
+
+  createHandleIpc(ctx)('addons:session', async (event, action: SessionAction) => {
+    if (!active() || !trusted(ctx, event)) throw Error('ACCESS_DENIED');
+    if (!sessionActions.includes(action)) throw Error('INVALID_COMMAND');
+    if (action !== 'read') {
+      ctx.state.addonSession = applySession(ctx.state.addonSession ?? null,
+        action === 'session.started' ? { type: action, zone: ctx.state.currentZone } : { type: action }, Date.now());
+    }
+    return ctx.state.addonSession ?? null;
   });
 
   function inventory() {

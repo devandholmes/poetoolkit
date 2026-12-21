@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { SessionTools } from './SessionTools.js';
 import { Puzzle } from 'lucide-react';
 import { COMMUNITY_PLUGIN, matchingCards, type AddonCommand, type AddonView } from '@poetoolkit/core';
 import { useToolkitStore } from '../store/useToolkitStore.js';
@@ -26,6 +27,18 @@ const notices: Record<string, string> = {
 };
 
 function Manager() {
+  const [tracking, setTracking] = useState(false);
+  return <section className="flex h-full min-h-0 flex-col">
+    <nav className="flex flex-wrap gap-2 px-4 pt-3">
+      {['Campaign Navigator', 'Session trackers'].map((label, i) =>
+        <button key={label} aria-pressed={tracking === !!i} className={button + ' aria-pressed:bg-amber-900/50'}
+          onClick={() => setTracking(!!i)}>{label}</button>)}
+    </nav>
+    {tracking ? <div className="overflow-y-auto p-4"><SessionTools /></div> : <Routes />}
+  </section>;
+}
+
+function Routes() {
   const zone = useToolkitStore(s => s.currentZone);
   const [view, setView] = useState<AddonView>();
   const [busy, setBusy] = useState(false);

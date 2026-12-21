@@ -33,6 +33,7 @@ import type {
 } from '../main/ipc-contract.js';
 
 const api: PoeToolkitDesktopApi = {
+  addonSession: action => ipcRenderer.invoke('addons:session', action),
   addonCards: () => ipcRenderer.invoke('addons:cards'),
   addons: command => ipcRenderer.invoke('addons:request', command),
   getInitialState: () => ipcRenderer.invoke('app:getInitialState'),
