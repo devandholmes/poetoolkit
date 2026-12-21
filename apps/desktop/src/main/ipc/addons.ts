@@ -90,17 +90,26 @@ export function registerAddonHandlers(ctx: MainContext): void {
 
   createHandleIpc(ctx)('addons:cards', async event => {
     if (!active() || !trusted(ctx, event)) throw Error('ACCESS_DENIED');
-    return inventory().entries.flatMap(({ route, enabled, grant, digest, progress }) => {
-      if (!enabled || grant !== digest) return [];
-      return matchingCards(route, ctx.state.currentZone).map(card => ({
-        key: route.id + ':' + card.id,
-        name: route.name,
-        title: card.title,
-        position: progress.positions[card.id],
-        items: card.items.filter(item => !progress.hidden.includes(card.id + ':' + item.id))
-          .map(item => ({ text: item.text, done: progress.done.includes(card.id + ':' + item.id) })),
-      })).filter(card => card.items.length > 0);
-    }).slice(0, 3);
+    const cards = [];
+    for (const { route, enabled, grant, digest, progress } of inventory().entries) {
+      if (!enabled || grant !== digest) continue;
+      const hidden = new Set(progress.hidden);
+      const done = new Set(progress.done);
+      for (const card of matchingCards(route, ctx.state.currentZone)) {
+        const items = card.items.filter(item => !hidden.has(card.id + ':' + item.id))
+          .map(item => ({ text: item.text, done: done.has(card.id + ':' + item.id) }));
+        if (!items.length) continue;
+        cards.push({
+          key: route.id + ':' + card.id,
+          name: route.name,
+          title: card.title,
+          position: progress.positions[card.id],
+          items,
+        });
+        if (cards.length === 3) return cards;
+      }
+    }
+    return cards;
   });
 
   createHandleIpc(ctx)('addons:request', async (event, input: unknown): Promise<AddonView> => {
@@ -128,7 +137,7 @@ export function registerAddonHandlers(ctx: MainContext): void {
         const selection = await dialog.showOpenDialog(ctx.getMainWindow()!, {
           properties: ['openFile'], filters: [{ name: 'Campaign route', extensions: ['json'] }],
         });
-        if (selection.canceled) return view;
+        if (selection.canceled) return { ...view, revision: inventory().revision, entries: inventory().entries };
         const candidate = await readCandidate(selection.filePaths[0]).catch(() => { throw Error('INVALID_PACKAGE'); });
         if (!active() || request !== generation || !trusted(ctx, event) || inventory().revision !== revision) {
           throw Error('STALE_REVISION');
@@ -181,6 +190,7 @@ export function registerAddonHandlers(ctx: MainContext): void {
           progress[cmd.action] = [...values];
         }
       } else switch (cmd.action) {
+        case 'first': next.splice(index, 1); next.unshift(row); break;
         case 'remove': next.splice(index, 1); break;
         case 'grant': row.grant = row.digest; row.enabled = true; break;
         case 'disable': row.enabled = false; break;

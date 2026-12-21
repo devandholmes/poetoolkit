@@ -28,6 +28,7 @@ the [README](https://github.com/edwardyliu/poetoolkit#readme) has the feature ov
 :hidden:
 
 guide/architecture
+guide/community-addons
 guide/plugin-development
 guide/extending-the-host
 guide/pob-upkeep

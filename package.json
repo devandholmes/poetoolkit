@@ -17,6 +17,7 @@
     "apps/*"
   ],
   "scripts": {
+    "routes:kit": "npm run build --workspace=@poetoolkit/core && node scripts/build-route-kit.mjs",
     "dev": "npm run dev --workspace=@poetoolkit/desktop",
     "icons": "node scripts/generate-icons.mjs",
     "pob:bundle": "npm run build --workspace=@poetoolkit/core && node scripts/sync-pob-fallback.mjs",
