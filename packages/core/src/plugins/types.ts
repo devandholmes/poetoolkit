@@ -64,7 +64,7 @@ export type PluginLifecycleStatus = 'registered' | 'initialized' | 'enabled' | '
  * tables ({@link DEFAULT_PANEL_LAYOUTS}, {@link PANEL_SIZE_LIMITS}) are all derived from it, so
  * adding an ID here makes the compiler point at every table that needs an entry.
  */
-export type BuiltinPluginId = 'price-check' | 'regex-builder' | 'item-lookup' | 'pob';
+export type BuiltinPluginId = 'price-check' | 'regex-builder' | 'item-lookup' | 'pob' | 'community-addons';
 
 /**
  * Additional rebindable hotkey owned by a plugin besides its primary

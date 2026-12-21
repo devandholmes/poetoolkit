@@ -23,6 +23,7 @@ describe('plugins:* IPC handlers', () => {
       'regex-builder',
       'item-lookup',
       'pob',
+      'community-addons',
     ]);
   });
 

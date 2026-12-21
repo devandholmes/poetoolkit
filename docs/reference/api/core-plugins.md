@@ -11,6 +11,9 @@ snapshot helpers, and the built-in plugins. Start with {doc}`/guide/plugin-devel
 ```{tsapi} packages/core/src/addons/routes.ts
 ```
 
+```{tsapi} packages/core/src/addons/commands.ts
+```
+
 ## Plugin contracts
 
 ```{tsapi} packages/core/src/plugins/types.ts

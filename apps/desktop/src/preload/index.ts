@@ -33,6 +33,8 @@ import type {
 } from '../main/ipc-contract.js';
 
 const api: PoeToolkitDesktopApi = {
+  addonCards: () => ipcRenderer.invoke('addons:cards'),
+  addons: command => ipcRenderer.invoke('addons:request', command),
   getInitialState: () => ipcRenderer.invoke('app:getInitialState'),
   updateSettings: (patch: Partial<AppSettings>) => ipcRenderer.invoke('settings:update', patch),
   updatePanelLayout: (panelId: OverlayPanelId, patch: Partial<PanelLayoutConfig>) =>
