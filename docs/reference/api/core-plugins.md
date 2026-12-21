@@ -6,6 +6,11 @@ The contracts every plugin implements ({js:obj}`PluginDefinition`), the runtime 
 them ({js:obj}`PluginRegistry`), the coded errors it raises, hotkey and auto-open derivation,
 snapshot helpers, and the built-in plugins. Start with {doc}`/guide/plugin-development` for a walkthrough.
 
+## Community routes
+
+```{tsapi} packages/core/src/addons/routes.ts
+```
+
 ## Plugin contracts
 
 ```{tsapi} packages/core/src/plugins/types.ts

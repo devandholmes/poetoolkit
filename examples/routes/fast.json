@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "id": "fast-clearfell",
+  "version": "1.0.0",
+  "name": "Quick route",
+  "requiresHostApi": 1,
+  "permissions": [
+    "zone.read"
+  ],
+  "cards": [
+    {
+      "id": "clearfell",
+      "zone": "Clearfell",
+      "title": "Quick run",
+      "items": [
+        {
+          "id": "beira",
+          "text": "Check Beira before moving on"
+        }
+      ]
+    }
+  ]
+}
