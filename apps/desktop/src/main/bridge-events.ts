@@ -68,9 +68,10 @@ export function subscribeBridgeEvents(ctx: MainContext): void {
 
   nativeBridge.gameLog.onEvent((rawEvent: GameLogEvent) => {
     let event = rawEvent;
-    // Character names stay out of logs (see AGENTS.md: logging and privacy).
-    const logMeta =
-      event.type === 'level-up' ? { ...event, characterName: '[redacted]' } : event;
+    // Keep private chat and character names out of diagnostics.
+    const logMeta = event.type === 'whisper'
+      ? { type: event.type, direction: event.direction, timestamp: event.timestamp }
+      : event.type === 'level-up' ? { ...event, characterName: '[redacted]' } : event;
     ctx.log('info', 'GAMELOG', event.type, logMeta as unknown as Record<string, unknown>);
     if (event.type === 'zone-entered') {
       ctx.state.currentZone = event.zoneName;
