@@ -373,6 +373,12 @@ export interface ToolkitState {
 let pobTreeEditSeq = 0;
 /** Number of `pob:updatePassives` requests awaiting a response. */
 let pobTreeEditsInFlight = 0;
+// StrictMode can call initialize again before the first IPC response arrives.
+function shareStartup(start: () => Promise<void>): () => Promise<void> {
+  let pending: Promise<void> | undefined;
+  return () => pending ??= start().finally(() => { pending = undefined; });
+}
+
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
 let regexDraftSaveTimer: ReturnType<typeof setTimeout> | null = null;
 let wikiDraftSaveTimer: ReturnType<typeof setTimeout> | null = null;
@@ -503,10 +509,39 @@ export const useToolkitStore = create<ToolkitState>((set, get) => ({
     }, 3000);
   },
 
-  initialize: async () => {
+  initialize: shareStartup(async () => {
     if (get().initialized) return;
     const api = window.poetoolkit;
-    const initial = await api.getInitialState();
+    // Main can attach to the game or read Client.txt while the snapshot is in flight.
+    // Retain only the latest values and unsubscribe on failure as well as success.
+    let overlay: OverlayStatus | undefined;
+    let zone: string | undefined;
+    let level: CharacterLevelState | undefined;
+    const offOverlay = api.onOverlayStatus(status => { overlay = status; });
+    const offLog = api.onGameLogEvent(event => {
+      if (event.type === 'zone-entered') zone = event.zoneName;
+      if (event.type === 'level-up' && event.isOwnCharacter === true) {
+        const { characterName, className, level: value } = event;
+        level = { characterName, className, level: value, updatedAtMs: Date.now() };
+      }
+    });
+    let snapshot;
+    let defaultParsed;
+    try {
+      [snapshot, defaultParsed] = await Promise.all([
+        api.getInitialState(),
+        api.parseItemText(POE2_SAMPLE_ITEMS[0].clipboardText),
+      ]);
+    } finally {
+      offOverlay();
+      offLog();
+    }
+    const initial = {
+      ...snapshot,
+      overlayStatus: overlay ?? snapshot.overlayStatus,
+      currentZone: zone ?? snapshot.currentZone,
+      characterLevel: level ?? snapshot.characterLevel,
+    };
     setRendererDebugLogging(Boolean(initial.debugLoggingEnabled));
 
     if (initial.debugLoggingEnabled) {
@@ -521,8 +556,6 @@ export const useToolkitStore = create<ToolkitState>((set, get) => ({
         );
       });
     }
-
-    const defaultParsed = await api.parseItemText(POE2_SAMPLE_ITEMS[0].clipboardText);
 
     const firstEnabledTab: ToolModuleId =
       (initial.plugins.find((p) => p.enabled)?.manifest.id as ToolModuleId | undefined) ?? 'settings';
@@ -601,10 +634,10 @@ export const useToolkitStore = create<ToolkitState>((set, get) => ({
           .autoClearStashOnZoneLeave;
         set((state) => ({
           currentZone: ev.zoneName,
-          activeStashRegex: shouldClear ? '' : state.activeStashRegex,
+          activeStashRegex: shouldClear && state.currentZone !== ev.zoneName ? '' : state.activeStashRegex,
         }));
-      } else if (ev.type === 'level-up' && ev.isOwnCharacter !== false) {
-        // Party members' level-ups (isOwnCharacter === false) neither move the level nor pulse the HUD.
+      } else if (ev.type === 'level-up' && ev.isOwnCharacter === true) {
+        // Match main's character state. A disabled build plugin cannot identify the player.
         set({
           characterLevel: {
             characterName: ev.characterName,
@@ -724,7 +757,7 @@ export const useToolkitStore = create<ToolkitState>((set, get) => ({
         });
       }
     });
-  },
+  }),
 
   setActiveTab: (tab) => {
     logUiAction('tab:select', { tab });
