@@ -18,6 +18,12 @@ export const AddonCommandSchema = z.union([
     action: z.enum(['list', 'preview', 'cancel']),
   }),
   z.strictObject({
+    /** Preview a bundled route without opening the file picker. */
+    action: z.literal('sample'),
+    /** Closed set of built-in templates. */
+    sample: z.enum(['navigator', 'essentials', 'fast']),
+  }),
+  z.strictObject({
     /** Apply the staged file once. */
     action: z.literal('commit'),
     /** Window-bound preview nonce. */
@@ -89,5 +95,5 @@ export type AddonView = {
   /** Invalid records retained for recovery. */
   quarantined: number;
   /** Single-use candidate returned only after file selection. */
-  preview?: { token: string; route: Route };
+  preview?: { token: string; route: Route; bundled?: boolean };
 };

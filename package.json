@@ -17,6 +17,7 @@
     "apps/*"
   ],
   "scripts": {
+    "routes:check": "npm run routes:kit && node scripts/check-route-kit.mjs",
     "routes:kit": "npm run build --workspace=@poetoolkit/core && node scripts/build-route-kit.mjs",
     "dev": "npm run dev --workspace=@poetoolkit/desktop",
     "icons": "node scripts/generate-icons.mjs",

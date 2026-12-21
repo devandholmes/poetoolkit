@@ -78,12 +78,21 @@ function Routes() {
       </div>
       <button className={button} disabled={!view || busy || !!preview} onClick={() => run({ action: 'preview' })}>Import JSON</button>
     </div>
+    {view && !preview && <details className="rounded border border-zinc-700 p-3" open={!view.entries.length}>
+      <summary className="cursor-pointer text-amber-200">Bundled routes</summary>
+      <div className="mt-2 flex flex-wrap gap-2">
+        {(['navigator', 'essentials', 'fast'] as const).map(sample =>
+          <button key={sample} className={button} disabled={busy} onClick={() => run({ action: 'sample', sample })}>
+            {{ navigator: 'Clearfell and camp', essentials: 'Clearfell essentials', fast: 'Quick route' }[sample]}
+          </button>)}
+      </div>
+    </details>}
     {notice && <p role="alert" className="text-amber-300">{notice}</p>}
     {!!view?.quarantined && <p role="alert">{view.quarantined} invalid records set aside. Back up the database before recovery.</p>}
-    {view && !preview && !view.entries.length && <p className="text-zinc-400">Import a local campaign checklist. Review its objectives and enable zone matching to show it in the HUD.</p>}
+    {view && !preview && !view.entries.length && <p className="text-zinc-400">Choose a bundled route or import a local campaign checklist. Review its objectives and enable zone matching to show it in the HUD.</p>}
     <fieldset disabled={busy} className="min-w-0 space-y-3">
       {preview ? <div className="space-y-3 rounded-lg border border-amber-700/50 p-3">
-        <p className="text-amber-300">Unverified local file · {preview.route.id}</p>
+        <p className="text-amber-300">{preview.bundled ? 'Bundled route' : 'Unverified local file'} · {preview.route.id}</p>
         <h3>{preview.route.name} · {previous && previous.route.version + ' → '}{preview.route.version}</h3>
         <p>Installed disabled. Enabling matches the current zone locally. No script execution or network access.</p>
         {previous && <p>Stable IDs keep their progress. Rollback restores the previous version and its progress.</p>}

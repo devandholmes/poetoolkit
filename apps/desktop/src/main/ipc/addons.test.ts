@@ -55,6 +55,18 @@ it('accepts only manual controls and clears the session on disable', async () =>
   expect(await session('read')).toBeNull();
 });
 
+it('limits bundled choices and requires the same preview and consent as local files', async () => {
+  await expect(request({ action: 'sample', sample: '../unknown' })).rejects.toThrow('INVALID_COMMAND');
+  for (const sample of ['navigator', 'essentials', 'fast']) {
+    const { preview, revision } = await request({ action: 'sample', sample });
+    expect(preview?.bundled).toBe(true);
+    const result = await request({ action: 'commit', token: preview!.token, revision });
+    expect(result.entries.find(row => row.route.id === preview!.route.id)).toMatchObject({ enabled: false, grant: null });
+    await expect(request({ action: 'sample', sample })).rejects.toThrow('ALREADY_INSTALLED');
+  }
+  expect(dialog.showOpenDialog).not.toHaveBeenCalled();
+});
+
 it('binds the preview to the window, revision and original contents', async () => {
   await expect(request({ action: 'list' }, { ...t.window.webContents })).rejects.toThrow('ACCESS_DENIED');
   await expect(request({ action: 'preview', path: 'unexpected' })).rejects.toThrow('INVALID_COMMAND');

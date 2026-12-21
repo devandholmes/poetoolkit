@@ -100,7 +100,21 @@ export function runSmokeTest(
             const updated = await api.updatePluginConfig('price-check', { autoSearchOnCapture: true });
             const reset = await api.resetPluginConfig('price-check');
             const reenabled = await api.setPluginEnabled('item-lookup', true);
+            const host = 'community-addons';
+            const enabled = await api.setPluginEnabled(host, true);
+            const staged = await api.addons({ action: 'sample', sample: 'navigator' });
+            const id = staged.preview.route.id;
+            const installed = await api.addons({
+              action: 'commit', token: staged.preview.token, revision: staged.revision,
+            });
+            const granted = await api.addons({ action: 'grant', id, revision: installed.revision });
+            const revoked = await api.addons({ action: 'revoke', id, revision: granted.revision });
+            const stopped = await api.setPluginEnabled(host, false);
             return {
+              routeOk: enabled.ok && stopped.ok && staged.preview.bundled === true &&
+                installed.entries[0]?.enabled === false && installed.entries[0]?.grant === null &&
+                granted.entries[0]?.enabled === true && revoked.entries[0]?.enabled === false &&
+                revoked.entries[0]?.grant === null,
               initialCount: initial.length,
               disabledOk: disabled.ok && disabled.plugins.find((p) => p.manifest.id === 'item-lookup')?.enabled === false,
               updatedOk: updated.ok && updated.plugins.find((p) => p.manifest.id === 'price-check')?.config?.autoSearchOnCapture === true,
@@ -110,7 +124,13 @@ export function runSmokeTest(
           })()
         `);
         const persisted = settings.get().plugins;
+        const saved = localDb.getJson<{ entries: { enabled: boolean; grant: string | null }[] }>(
+          'plugin:community-addons:inventory:v1',
+        );
         const allPassed =
+          e2eResult.routeOk &&
+          saved?.entries[0]?.enabled === false &&
+          saved.entries[0].grant === null &&
           e2eResult.initialCount === BUILTIN_PLUGINS.length &&
           e2eResult.disabledOk &&
           e2eResult.updatedOk &&
