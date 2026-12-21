@@ -166,6 +166,7 @@ function PobSettingsTab({
 
         <div className="flex flex-wrap items-center gap-2">
           <input
+            aria-label="Path of Building repository"
             value={repoDraft}
             onChange={(e) => setRepoDraft(e.target.value)}
             onBlur={() => {
@@ -175,7 +176,7 @@ function PobSettingsTab({
               }
             }}
             placeholder="PathOfBuildingCommunity/PathOfBuilding-PoE2"
-            className="min-w-0 flex-1 rounded-lg border border-zinc-800 bg-obsidian-950 px-2.5 py-1.5 font-mono text-[11px] text-zinc-200 focus:border-amber-500/50 focus:outline-none"
+            className="min-w-0 flex-[1_1_20rem] rounded-lg border border-zinc-800 bg-obsidian-950 px-2.5 py-1.5 font-mono text-[11px] text-zinc-200 focus:border-amber-500/50 focus:outline-none"
           />
           <button
             type="button"
@@ -380,6 +381,7 @@ function PobSettingsTab({
               <span className="font-mono text-amber-300">{config.deltaCardAutoHideSeconds}s</span>
             </div>
             <input
+              aria-label="Seconds before hiding the comparison"
               type="range"
               min={0}
               max={30}
@@ -479,6 +481,7 @@ function PobSettingsTab({
               </button>
             </div>
             <input
+              aria-label="Tracked character name"
               value={characterDraft}
               onChange={(e) => setCharacterDraft(e.target.value)}
               onBlur={() => {
@@ -504,6 +507,7 @@ function PobSettingsTab({
               </span>
             </div>
             <input
+              aria-label="Passive tree overlay opacity"
               type="range"
               min={0.2}
               max={0.92}
@@ -573,6 +577,7 @@ function PobSettingsTab({
           </div>
           <div className="flex items-center gap-1.5">
             <input
+              aria-label="Build planner directory"
               value={plannerDirDraft}
               onChange={(e) => setPlannerDirDraft(e.target.value)}
               onBlur={() => {

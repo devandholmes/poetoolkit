@@ -83,6 +83,7 @@ function PriceCheckSettingsTab({
 
         <div className="flex flex-wrap items-center gap-2">
           <select
+            aria-label="Price check league"
             value={settings.league}
             onChange={(e) =>
               void updateSettings({ league: e.target.value, autoDetectLeague: false })

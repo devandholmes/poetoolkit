@@ -648,6 +648,7 @@ export function PobMigrationGuide({ targetBuild, targetSummary }: PobMigrationGu
                 )}
               >
                 <button
+                  aria-label={`${isCollapsed ? "Expand" : "Collapse"} migration guide`}
                   type="button"
                   onClick={() => togglePhaseCollapsed(phase.id)}
                   className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left hover:bg-obsidian-850/60"

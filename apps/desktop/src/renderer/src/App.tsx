@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowDownToLine,
@@ -61,14 +61,20 @@ function AppShell({ enabledPlugins }: { enabledPlugins: typeof RENDERER_PLUGINS 
     dismissOverlayToGame,
   } = useToolkitStore();
 
+  const [attempt, retry] = useState(0);
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
-    void initialize();
-  }, [initialize]);
+    let active = true;
+    void initialize().catch(() => {
+      if (active) setFailed(true);
+    });
+    return () => { active = false; };
+  }, [initialize, attempt]);
 
   // Escape immediately dismisses overlay back to PoE 2
   useEffect(() => {
     const onKeyDown = (ev: KeyboardEvent) => {
-      if (ev.key === 'Escape') {
+      if (!ev.defaultPrevented && !ev.isComposing && ev.key === 'Escape') {
         if (fullViewportOverlayPluginId) {
           setFullViewportOverlay(null);
           if (overlayStatus.gameAttached && overlayStatus.mode === 'interactive') {
@@ -129,7 +135,7 @@ function AppShell({ enabledPlugins }: { enabledPlugins: typeof RENDERER_PLUGINS 
     return (
       <div className="pointer-events-none relative flex h-full w-full flex-col items-center p-2">
         {settings.hudVisible && (
-          <div className="inline-flex items-center gap-2 rounded-full border border-amber-500/25 bg-obsidian-950/70 px-3 py-1 text-[11px] shadow-md backdrop-blur-sm">
+          <div className="hud-summary inline-flex max-w-full flex-wrap items-center justify-center gap-2 rounded-xl border border-amber-500/25 bg-obsidian-950/95 px-3 py-1 text-[11px] shadow-md backdrop-blur-sm">
             <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
             <span className="font-semibold tracking-wide text-amber-300">PoEToolkit</span>
             <span className="border-l border-zinc-700/80 pl-2 text-[10px] font-medium text-amber-200/90">
@@ -172,6 +178,7 @@ function AppShell({ enabledPlugins }: { enabledPlugins: typeof RENDERER_PLUGINS 
           {toast && (
             <motion.div
               key={toast.id}
+              role={toast.tone === 'warn' ? 'alert' : 'status'}
               initial={{ opacity: 0, y: -6 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -6 }}
@@ -253,6 +260,7 @@ function AppShell({ enabledPlugins }: { enabledPlugins: typeof RENDERER_PLUGINS 
           {toast && (
             <motion.div
               key={toast.id}
+              role={toast.tone === 'warn' ? 'alert' : 'status'}
               initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: 10 }}
@@ -279,18 +287,18 @@ function AppShell({ enabledPlugins }: { enabledPlugins: typeof RENDERER_PLUGINS 
   return (
     <div className="flex h-full w-full p-1">
       <div
-        style={{ opacity: settings.overlayOpacity }}
+        data-companion=""
         className="relative flex h-full w-full flex-col overflow-hidden rounded-2xl border border-amber-500/25 bg-obsidian-950/96 shadow-2xl backdrop-blur-xl"
       >
-        <header className="app-drag-region flex items-center justify-between border-b border-zinc-800/90 bg-obsidian-900/95 px-3.5 py-2">
-          <div className="flex items-center gap-3">
-            <div className="flex items-center gap-2">
+        <header className="app-drag-region flex shrink-0 gap-2 items-center justify-between border-b border-zinc-800/90 bg-obsidian-900/95 px-3.5 py-2">
+          <div className="flex min-w-0 items-center gap-3">
+            <div className="flex min-w-0 items-center gap-2">
               <img
                 src={appLogoSvg}
                 alt="PoEToolkit logo"
-                className="h-6 w-6 rounded-md shadow-sm ring-1 ring-amber-500/35"
+                className="h-6 w-6 shrink-0 rounded-md shadow-sm ring-1 ring-amber-500/35"
               />
-              <div className="flex items-baseline gap-1.5">
+              <div className="hidden items-baseline gap-1.5 min-[480px]:flex">
                 <span className="text-xs font-bold tracking-tight text-zinc-100">PoEToolkit</span>
                 <span className="font-mono text-[9px] text-zinc-500">v{appVersion}</span>
               </div>
@@ -301,7 +309,7 @@ function AppShell({ enabledPlugins }: { enabledPlugins: typeof RENDERER_PLUGINS 
                 onChange={(e) =>
                   void updateSettings({ league: e.target.value, autoDetectLeague: false })
                 }
-                className="app-no-drag rounded-md border border-amber-500/35 bg-amber-500/12 px-2 py-0.5 text-[10px] font-semibold text-amber-200 focus:outline-none"
+                className="app-no-drag min-w-0 max-w-48 truncate rounded-md border border-amber-500/35 bg-amber-500/12 px-2 py-0.5 text-[10px] font-semibold text-amber-200 focus:outline-none"
               >
                 {availableLeagues.map((lg) => (
                   <option key={lg} value={lg} className="bg-obsidian-950 text-zinc-100">
@@ -315,35 +323,13 @@ function AppShell({ enabledPlugins }: { enabledPlugins: typeof RENDERER_PLUGINS 
                 )}
               </select>
             </div>
-
-            <nav className="app-no-drag flex items-center gap-1 border-l border-zinc-800 pl-3">
-              {navItems.map((item) => {
-                const Icon = item.icon;
-                const active = activeTab === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    onClick={() => setActiveTab(item.id)}
-                    className={cn(
-                      'inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition',
-                      active
-                        ? 'bg-amber-500/18 text-amber-200 ring-1 ring-amber-500/40'
-                        : 'text-zinc-400 hover:bg-obsidian-850 hover:text-zinc-100',
-                    )}
-                  >
-                    <Icon className="h-3.5 w-3.5" />
-                    {item.label}
-                  </button>
-                );
-              })}
-            </nav>
           </div>
 
           <div className="app-no-drag flex items-center gap-1.5">
             {currentZone && (
-              <span className="hidden items-center gap-1 text-[11px] text-zinc-400 md:inline-flex">
+              <span className="hidden max-w-[26vw] items-center gap-1 text-[11px] text-zinc-400 lg:inline-flex">
                 <Compass className="h-3 w-3 text-amber-400" />
-                {currentZone}
+                <span className="truncate" title={currentZone}>{currentZone}</span>
               </span>
             )}
             {economy.divineToExalted && (
@@ -381,9 +367,41 @@ function AppShell({ enabledPlugins }: { enabledPlugins: typeof RENDERER_PLUGINS 
             </div>
           </div>
         </header>
+        <nav aria-label="Toolkit" className="tool-navigation">
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const active = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                title={item.label}
+                aria-label={item.label}
+                aria-current={active ? 'page' : undefined}
+                onClick={() => setActiveTab(item.id)}
+                className={cn(
+                  'inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition',
+                  active
+                    ? 'bg-amber-500/18 text-amber-200 ring-1 ring-amber-500/40'
+                    : 'text-zinc-400 hover:bg-obsidian-850 hover:text-zinc-100',
+                )}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </nav>
 
-        <main className="min-h-0 flex-1 overflow-hidden p-3">
-          {!initialized ? (
+        <main className="tool-panel min-h-0 flex-1 overflow-auto p-2 sm:p-3">
+          {!initialized && failed ? (
+            <div role="alert" className="grid h-full place-content-center gap-3 text-center text-sm text-zinc-200">
+              <p>Couldn’t load PoEToolkit. Check that the app is running and try again.</p>
+              <button className="justify-self-center rounded-lg bg-amber-300 px-4 py-2 font-semibold text-black"
+                onClick={() => { setFailed(false); retry((n) => n + 1); }}>
+                Try again
+              </button>
+            </div>
+          ) : !initialized ? (
             <div className="flex h-full items-center justify-center text-xs text-zinc-400">
               Initializing PoEToolkit v{appVersion}...
             </div>
@@ -401,17 +419,16 @@ function AppShell({ enabledPlugins }: { enabledPlugins: typeof RENDERER_PLUGINS 
           ) : (
             <div className="flex h-full flex-col items-center justify-center rounded-2xl border border-dashed border-zinc-800 bg-obsidian-900/40 p-8 text-center">
               <Puzzle className="h-8 w-8 text-amber-400/75" />
-              <h3 className="mt-2.5 text-sm font-bold text-zinc-100">No Active Feature Plugins</h3>
+              <h3 className="mt-2.5 text-sm font-bold text-zinc-100">No active plugins</h3>
               <p className="mt-1 max-w-sm text-xs text-zinc-400">
-                All feature plugins are currently disabled. Enable one or more plugins in Settings →
-                General to restore their tabs and hotkeys.
+                Enable a plugin in Settings to restore its tab and hotkeys.
               </p>
               <button
                 onClick={() => setActiveTab('settings')}
                 className="mt-3 inline-flex items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-200 hover:bg-amber-500/25"
               >
                 <Settings className="h-3.5 w-3.5" />
-                Manage Plugins in Settings
+                Manage plugins
               </button>
             </div>
           )}
@@ -436,6 +453,7 @@ function AppShell({ enabledPlugins }: { enabledPlugins: typeof RENDERER_PLUGINS 
           {toast && (
             <motion.div
               key={toast.id}
+              role={toast.tone === 'warn' ? 'alert' : 'status'}
               initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: 10 }}

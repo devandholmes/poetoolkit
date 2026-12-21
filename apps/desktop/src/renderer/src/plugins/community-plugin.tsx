@@ -29,7 +29,7 @@ const notices: Record<string, string> = {
 function Manager() {
   const [tracking, setTracking] = useState(false);
   return <section className="flex h-full min-h-0 flex-col">
-    <nav className="flex flex-wrap gap-2 px-4 pt-3">
+    <nav aria-label="Addon tools" className="flex shrink-0 flex-wrap gap-2 px-3 pt-2">
       {['Campaign Navigator', 'Session trackers'].map((label, i) =>
         <button key={label} aria-pressed={tracking === !!i} className={button + ' aria-pressed:bg-amber-900/50'}
           onClick={() => setTracking(!!i)}>{label}</button>)}
@@ -39,6 +39,7 @@ function Manager() {
 }
 
 function Routes() {
+  const hudVisible = useToolkitStore(s => s.settings.hudVisible);
   const zone = useToolkitStore(s => s.currentZone);
   const [view, setView] = useState<AddonView>();
   const [busy, setBusy] = useState(false);
@@ -71,7 +72,7 @@ function Routes() {
   const preview = view?.preview;
   const previous = view?.entries.find(e => e.route.id === preview?.route.id);
   const revision = view?.revision ?? 0;
-  return <section className="h-full space-y-3 overflow-y-auto p-4 text-sm text-zinc-200">
+  return <section aria-busy={busy} className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3 text-sm text-zinc-200">
     <div className="flex items-center justify-between gap-3">
       <div><h2 className="font-semibold text-amber-200">Campaign routes</h2>
         <p className="text-xs text-zinc-400">{zone ?? 'Waiting for a zone'} · {view?.entries.length ?? 0} installed</p>
@@ -87,14 +88,20 @@ function Routes() {
           </button>)}
       </div>
     </details>}
-    {notice && <p role="alert" className="text-amber-300">{notice}</p>}
+    {!view && !notice && <p role="status">Loading campaign routes…</p>}
+    {notice && <p role="alert" className="text-amber-300">{notice}{' '}
+      {!view && <button className={button} disabled={busy} onClick={() => run({ action: 'list' })}>Try again</button>}
+    </p>}
+    {!hudVisible && <p className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-2 text-xs text-amber-200">
+      The HUD is off. Turn it on in Settings to see route cards in the game.
+    </p>}
     {!!view?.quarantined && <p role="alert">{view.quarantined} invalid records set aside. Back up the database before recovery.</p>}
     {view && !preview && !view.entries.length && <p className="text-zinc-400">Choose a bundled route or import a local campaign checklist. Review its objectives and enable zone matching to show it in the HUD.</p>}
     <fieldset disabled={busy} className="min-w-0 space-y-3">
       {preview ? <div className="space-y-3 rounded-lg border border-amber-700/50 p-3">
         <p className="text-amber-300">{preview.bundled ? 'Bundled route' : 'Unverified local file'} · {preview.route.id}</p>
         <h3>{preview.route.name} · {previous && previous.route.version + ' → '}{preview.route.version}</h3>
-        <p>Installed disabled. Enabling matches the current zone locally. No script execution or network access.</p>
+        <p>After installation, enable the route to show matching cards in the HUD. Zone matching runs locally without scripts or network access.</p>
         {previous && <p>Stable IDs keep their progress. Rollback restores the previous version and its progress.</p>}
         {[previous?.route, preview.route].map((route, i) => route && <details key={i} open={i === 1}>
           <summary>{i ? 'Incoming' : 'Installed'} · {route.cards.length} cards</summary>
@@ -106,7 +113,7 @@ function Routes() {
           </div>)}
         </details>)}
         <div className="flex gap-2">
-          <button className={button} onClick={() => run({ action: 'commit', token: preview.token, revision })}>{previous ? 'Replace route' : 'Install disabled'}</button>
+          <button className={button} onClick={() => run({ action: 'commit', token: preview.token, revision })}>{previous ? 'Replace route' : 'Install route'}</button>
           <button className={button} onClick={() => run({ action: 'cancel' })}>Cancel</button>
         </div>
       </div> : view?.entries.map(({ route, progress, enabled, grant, previous: backup }) => {
@@ -114,9 +121,9 @@ function Routes() {
         const matches = matchingCards(route, zone);
         return <article key={id} className="space-y-2 rounded-lg border border-zinc-700 bg-black/20 p-3">
           <h3 className="break-words font-medium">{route.name} · {route.version}</h3>
-          <p className="text-xs text-zinc-400">{id} · {enabled ? 'Enabled' : 'Disabled'} · {matches.length ? 'In this zone' : 'No zone match'}</p>
+          <p className="text-xs text-zinc-400">{id} · {enabled ? 'Enabled' : 'Disabled'} · {!zone ? 'Waiting for a zone' : matches.length ? 'In this zone' : 'No zone match'}</p>
           <div className="flex flex-wrap gap-2">
-            <button className={button} onClick={() => run({ action: enabled ? 'disable' : 'grant', id, revision })}>
+            <button className={button} aria-pressed={enabled} onClick={() => run({ action: enabled ? 'disable' : 'grant', id, revision })}>
               {enabled ? 'Disable' : grant ? 'Enable' : 'Allow local zone matching and enable'}
             </button>
             {enabled && view.entries[0].route.id !== id &&
@@ -149,7 +156,7 @@ function Routes() {
               return <div key={key} className="flex items-center justify-between gap-2 py-1">
                 <label className="min-w-0 break-words"><input type="checkbox" className="mr-2 accent-amber-400"
                   checked={progress.done.includes(key)} onChange={e => run({ ...target, action: 'done', value: e.target.checked })} />{item.text}</label>
-                <button className={button} onClick={() => run({ ...target, action: 'hidden', value: !hidden })}>{hidden ? 'Show' : 'Hide'}</button>
+                <button className={button} aria-label={`${hidden ? 'Show' : 'Hide'} ${item.text} on HUD`} onClick={() => run({ ...target, action: 'hidden', value: !hidden })}>{hidden ? 'Show' : 'Hide'}</button>
               </div>;
             })}
             {open && <label className="text-xs">HUD position

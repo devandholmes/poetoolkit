@@ -118,6 +118,7 @@ function WikiLookupSettingsTab({
               <div className="text-[10px] text-zinc-500">Initial filter when starting fresh</div>
             </div>
             <select
+              aria-label="Default search category"
               value={cfg.defaultCategory}
               onChange={(e) =>
                 void onUpdateConfig({
@@ -140,6 +141,7 @@ function WikiLookupSettingsTab({
               <div className="text-[10px] text-zinc-500">Opened when pressing Enter in search</div>
             </div>
             <select
+              aria-label="Preferred guide site"
               value={cfg.preferredGuideHub}
               onChange={(e) =>
                 void onUpdateConfig({
@@ -177,6 +179,7 @@ function WikiLookupSettingsTab({
 
         <div className="flex items-center gap-2">
           <select
+            aria-label="Preferred browser"
             value={settings.preferredBrowserId}
             onChange={(e) => void updateSettings({ preferredBrowserId: e.target.value })}
             className="flex-1 rounded-xl border border-zinc-800 bg-obsidian-950 px-3 py-2 text-xs text-zinc-100 focus:border-amber-500/50 focus:outline-none"

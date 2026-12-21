@@ -79,6 +79,7 @@ function RegexSearchSettingsTab({
           <div className="flex items-center gap-1.5 text-[11px]">
             <span className="text-zinc-400">Default Target:</span>
             <select
+              aria-label="Default search target"
               value={cfg.defaultTarget}
               onChange={(e) =>
                 void onUpdateConfig({ defaultTarget: e.target.value as 'vendor' | 'stash' })
@@ -189,6 +190,7 @@ function RegexSearchSettingsTab({
 
         <div className="flex flex-wrap items-center gap-2">
           <input
+            aria-label="Public stash account"
             value={accountDraft}
             onChange={(e) => setAccountDraft(e.target.value)}
             onBlur={() => void handleSaveAccount()}
