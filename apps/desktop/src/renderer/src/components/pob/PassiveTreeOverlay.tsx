@@ -219,6 +219,7 @@ export function PassiveTreeOverlay() {
           <div className="relative flex items-center">
             <Search className="pointer-events-none absolute left-2 h-3.5 w-3.5 text-zinc-500" />
             <input
+              aria-label="Search passive skills"
               value={searchQuery}
               onChange={(e) => {
                 setSearchQuery(e.target.value);

@@ -67,10 +67,18 @@ export function ItemLookupPanel() {
   const [loadingSummaryTitle, setLoadingSummaryTitle] = useState<string | null>(null);
   const lastFetchedQueryRef = useRef<string>(wikiHits.length > 0 ? query.trim() : '');
 
+  const request = useRef(0);
+  useEffect(() => {
+    setLoadingSummaryTitle(null);
+    return () => { request.current++; };
+  }, [query]);
+
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    const timer = setTimeout(() => searchInputRef.current?.focus(), 50);
+    const timer = setTimeout(() => {
+      if (document.activeElement === document.body) searchInputRef.current?.focus({ preventScroll: true });
+    }, 50);
     return () => clearTimeout(timer);
   }, []);
 
@@ -79,11 +87,16 @@ export function ItemLookupPanel() {
     let active = true;
     void window.poetoolkit.searchCodex(query, category).then((rows) => {
       if (active) setLocalResults(rows);
+    }).catch(() => {
+      if (active) {
+        setLocalResults([]);
+        showToast('Local guides could not be loaded.', 'warn');
+      }
     });
     return () => {
       active = false;
     };
-  }, [query, category, settings.league]);
+  }, [query, category, settings.league, showToast]);
 
   // Live poe2wiki.net MediaWiki search (debounced 250ms; preserves cached hits across open/close!)
   useEffect(() => {
@@ -100,6 +113,7 @@ export function ItemLookupPanel() {
     }
 
     if (clean === lastFetchedQueryRef.current && wikiHits.length > 0) {
+      setWikiSearching(false);
       return;
     }
 
@@ -112,6 +126,11 @@ export function ItemLookupPanel() {
           updateWikiSearchDraft({ wikiHits: hits });
           setWikiSearching(false);
         }
+      }).catch(() => {
+        if (!cancelled) {
+          setWikiSearching(false);
+          showToast('Wiki search unavailable. Local guides are still available.', 'warn');
+        }
       });
     }, 250);
 
@@ -119,7 +138,7 @@ export function ItemLookupPanel() {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [query, wikiHits.length, pluginCfg.enableLiveWikiSearch, updateWikiSearchDraft]);
+  }, [query, wikiHits.length, pluginCfg.enableLiveWikiSearch, updateWikiSearchDraft, showToast]);
 
   const hubLinks = useMemo(
     () => buildGuideHubLinks(query, settings.league),
@@ -132,17 +151,21 @@ export function ItemLookupPanel() {
   };
 
   const handleQuickRead = async (title: string) => {
+    const id = ++request.current;
     setLoadingSummaryTitle(title);
     try {
       const summary = await window.poetoolkit.fetchWikiSummary(title);
+      if (id !== request.current) return;
       if (summary) {
         updateWikiSearchDraft({ activeSummary: summary });
       } else {
         showToast(`Could not load summary for "${title}" — opening in browser instead.`, 'warn');
         await openExternal(hubLinks.wikiSearchUrl);
       }
+    } catch {
+      if (id === request.current) showToast('Wiki preview unavailable. Try again.', 'warn');
     } finally {
-      setLoadingSummaryTitle(null);
+      if (id === request.current) setLoadingSummaryTitle(null);
     }
   };
 
@@ -151,16 +174,17 @@ export function ItemLookupPanel() {
   };
 
   return (
-    <div className="flex h-full flex-col gap-2.5 overflow-hidden">
+    <div className="tool-workspace flex h-full flex-col gap-2.5 overflow-hidden">
       {/* Universal Wiki, Boss, Quest & Guide Search Header */}
       <div className="rounded-xl border border-zinc-800/90 bg-obsidian-900/95 p-3">
         <div className="relative">
           <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-amber-400/80" />
           <input
+            aria-label="Search the wiki"
             ref={searchInputRef}
             type="text"
             value={query}
-            onChange={(e) => updateWikiSearchDraft({ query: e.target.value })}
+            onChange={(e) => updateWikiSearchDraft({ query: e.target.value, activeSummary: null, wikiHits: [] })}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && query.trim()) {
                 const targetUrl =
@@ -179,6 +203,7 @@ export function ItemLookupPanel() {
           />
           {query && (
             <button
+              aria-label="Clear search"
               onClick={() => {
                 updateWikiSearchDraft({ query: '', activeSummary: null, wikiHits: [] });
                 searchInputRef.current?.focus();
@@ -239,6 +264,7 @@ export function ItemLookupPanel() {
           {CATEGORIES.map((cat) => (
             <button
               key={cat}
+                aria-pressed={category === cat}
               onClick={() => updateWikiSearchDraft({ category: cat })}
               className={cn(
                 'rounded-lg px-2 py-1 text-[10px] font-semibold transition',
@@ -279,7 +305,8 @@ export function ItemLookupPanel() {
                 Maxroll
               </button>
               <button
-                onClick={() => updateWikiSearchDraft({ activeSummary: null })}
+                aria-label="Close article summary"
+                onClick={() => { request.current++; setLoadingSummaryTitle(null); updateWikiSearchDraft({ activeSummary: null }); }}
                 className="rounded p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
               >
                 <X className="h-3.5 w-3.5" />
@@ -311,7 +338,7 @@ export function ItemLookupPanel() {
             </div>
 
             {wikiHits.length > 0 ? (
-              <div className="grid grid-cols-1 gap-1.5 md:grid-cols-2">
+              <div className="grid grid-cols-1 gap-1.5 @min-[42rem]/tool:grid-cols-2">
                 {wikiHits.map((hit) => (
                   <div
                     key={hit.pageId}
@@ -386,7 +413,7 @@ export function ItemLookupPanel() {
               </p>
             </div>
           ) : (
-            <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
+            <div className="grid grid-cols-1 gap-2 @min-[42rem]/tool:grid-cols-2">
               {localResults.map((entry) => {
                 const hasGuide = Boolean(entry.guideSteps && entry.guideSteps.length > 0);
                 const isExpanded = expandedId === entry.id || (query.trim().length >= 3 && hasGuide);

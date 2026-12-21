@@ -134,7 +134,11 @@ export function RegexBuilderPanel() {
 
   useEffect(() => {
     const timer = setTimeout(() => {
-      baseInputRef.current?.focus();
+      const input = baseInputRef.current;
+      if (input && document.activeElement === document.body &&
+          input.getBoundingClientRect().bottom < window.innerHeight) {
+        input.focus({ preventScroll: true });
+      }
     }, 50);
     return () => clearTimeout(timer);
   }, []);
@@ -148,8 +152,14 @@ export function RegexBuilderPanel() {
       );
       return;
     }
+    setBaseSuggestions([]);
     void window.poetoolkit.searchBaseItems(baseQuery).then((rows) => {
       if (active) setBaseSuggestions(rows);
+    }).catch(() => {
+      if (active) {
+        const query = baseQuery.trim().toLowerCase();
+        setBaseSuggestions(POE2_BASE_ITEMS_CATALOG.filter(item => item.name.toLowerCase().includes(query)).slice(0, 20));
+      }
     });
     return () => {
       active = false;
@@ -481,13 +491,14 @@ export function RegexBuilderPanel() {
   };
 
   return (
-    <div className="flex h-full flex-col gap-2 overflow-hidden">
+    <div className="tool-workspace flex h-full flex-col gap-2 overflow-hidden">
       {/* TOP BAR: Dual Target + Active Regex Preview + Highlight Button */}
       <div className="rounded-xl border border-zinc-800/90 bg-obsidian-900/95 p-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
             <div className="inline-flex rounded-lg border border-zinc-800 bg-obsidian-950 p-0.5 text-[11px]">
               <button
+                aria-pressed={target === 'vendor'}
                 onClick={() => updateRegexDraft({ target: 'vendor', presetTarget: 'vendor' })}
                 className={cn(
                   'inline-flex items-center gap-1 rounded-md px-2.5 py-0.5 font-semibold transition',
@@ -500,6 +511,7 @@ export function RegexBuilderPanel() {
                 NPC Vendor
               </button>
               <button
+                aria-pressed={target === 'stash'}
                 onClick={() => updateRegexDraft({ target: 'stash', presetTarget: 'stash' })}
                 className={cn(
                   'inline-flex items-center gap-1 rounded-md px-2.5 py-0.5 font-semibold transition',
@@ -591,10 +603,11 @@ export function RegexBuilderPanel() {
         {/* Live Editable Regex Output + 250-char progress bar */}
         <div className="mt-2 flex items-center gap-2">
           <input
+            aria-label="Stash search expression"
             type="text"
             value={activeRegex}
             onChange={(e) => updateRegexDraft({ manualRegex: e.target.value })}
-            placeholder="Pick a Base Item & Desired Stats below — or type PoE 2 regex directly here..."
+            placeholder="Choose filters below or type a regex"
             className="min-w-0 flex-1 rounded-lg border border-zinc-700/80 bg-obsidian-950 px-2.5 py-1.5 font-mono text-xs text-amber-200 placeholder:text-zinc-600 focus:border-amber-500/60 focus:outline-none"
           />
         </div>
@@ -744,6 +757,7 @@ export function RegexBuilderPanel() {
               <div className="mt-1.5 space-y-2 rounded-lg border border-amber-500/30 bg-obsidian-950/90 p-2.5 text-[11px]">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <input
+                    aria-label="Public stash account"
                     type="text"
                     value={accountDraft}
                     onChange={(e) => setAccountDraft(e.target.value)}
@@ -818,6 +832,7 @@ export function RegexBuilderPanel() {
 
                 <div className="flex flex-wrap items-center gap-1.5">
                   <input
+                    aria-label="Stash tab order"
                     type="text"
                     value={tabOrderDraft}
                     onChange={(e) => setTabOrderDraft(e.target.value)}
@@ -844,7 +859,7 @@ export function RegexBuilderPanel() {
       </div>
 
       {/* MAIN 2-COLUMN BUILDER: Left = Step 1 Base Item + Step 2 Stats | Right = Step 3 Presets */}
-      <div className="grid min-h-0 flex-1 grid-cols-12 gap-2.5">
+      <div className="tool-split grid min-h-0 flex-1 grid-cols-12 gap-2.5">
         {/* LEFT COLUMN: 2-Step Visual Item & Stat Builder */}
         <div className="col-span-7 flex min-h-0 flex-col gap-2 overflow-hidden">
           {/* STEP 1: SEARCH & PICK BASE ITEM OR SLOT */}
@@ -870,47 +885,57 @@ export function RegexBuilderPanel() {
               )}
             </div>
 
-            <div className="relative mt-1.5">
-              <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
-              <input
-                ref={baseInputRef}
-                type="text"
-                value={baseQuery}
-                onFocus={() => setBaseDropdownOpen(true)}
-                onBlur={() => setTimeout(() => setBaseDropdownOpen(false), 160)}
-                onChange={(e) => {
-                  updateRegexDraft({ baseQuery: e.target.value });
-                  setBaseDropdownOpen(true);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && baseQuery.trim()) {
-                    e.preventDefault();
-                    addBaseItem(baseSuggestions[0]?.name ?? baseQuery.trim());
-                  }
-                }}
-                placeholder="Search any PoE 2 base item (e.g. Rattling Sceptre, Boots, Dualstring Bow, Stellar Amulet)..."
-                className="w-full rounded-lg border border-zinc-700/80 bg-obsidian-950 py-1.5 pr-7 pl-8 text-xs text-zinc-100 placeholder:text-zinc-500 focus:border-amber-500/60 focus:outline-none"
-              />
-              {baseQuery && (
-                <button
-                  onClick={() => updateRegexDraft({ baseQuery: '' })}
-                  className="absolute top-1/2 right-2 -translate-y-1/2 text-zinc-500 hover:text-zinc-200"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              )}
+            <div className="relative mt-1.5"
+              onBlur={(event) => {
+                if (!event.currentTarget.contains(event.relatedTarget)) setBaseDropdownOpen(false);
+              }}
+              onKeyDown={(event) => {
+                if (event.key === 'Escape' && baseDropdownOpen && baseQuery.trim()) {
+                  event.stopPropagation();
+                  baseInputRef.current?.focus();
+                  setBaseDropdownOpen(false);
+                }
+              }}>
+              <div className="relative">
+                <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
+                <input
+                  aria-label="Find base items"
+                  ref={baseInputRef}
+                  type="text"
+                  value={baseQuery}
+                  onFocus={() => setBaseDropdownOpen(true)}
+                  onChange={(e) => {
+                    updateRegexDraft({ baseQuery: e.target.value });
+                    setBaseDropdownOpen(true);
+                  }}
+                  onKeyDown={(e) => {
+                    if (!e.nativeEvent.isComposing && e.key === 'Enter' && baseQuery.trim()) {
+                      e.preventDefault();
+                      addBaseItem(baseSuggestions[0]?.name ?? baseQuery.trim());
+                    }
+                  }}
+                  placeholder="Search any PoE 2 base item (e.g. Rattling Sceptre, Boots, Dualstring Bow, Stellar Amulet)..."
+                  className="w-full rounded-lg border border-zinc-700/80 bg-obsidian-950 py-1.5 pr-7 pl-8 text-xs text-zinc-100 placeholder:text-zinc-500 focus:border-amber-500/60 focus:outline-none"
+                />
+                {baseQuery && (
+                  <button
+                    aria-label="Clear base item search"
+                    onClick={() => { updateRegexDraft({ baseQuery: '' }); baseInputRef.current?.focus(); }}
+                    className="absolute top-1/2 right-2 -translate-y-1/2 text-zinc-500 hover:text-zinc-200"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
 
               {/* Searchable Base Item Autocomplete Dropdown */}
               {baseDropdownOpen && baseQuery.trim().length > 0 && (
-                <div className="absolute right-0 left-0 z-30 mt-1 max-h-48 overflow-y-auto rounded-lg border border-amber-500/40 bg-obsidian-950/98 p-1 shadow-2xl">
+                <div className="relative z-30 mt-1 max-h-48 overflow-y-auto rounded-lg border border-amber-500/40 bg-obsidian-950/98 p-1 shadow-2xl">
                   {baseSuggestions.length > 0 ? (
                     baseSuggestions.map((entry) => (
                       <button
                         key={entry.name}
-                        onMouseDown={(e) => {
-                          e.preventDefault();
-                          addBaseItem(entry.name);
-                        }}
+                        onClick={() => { baseInputRef.current?.focus(); addBaseItem(entry.name); }}
                         className="flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-xs hover:bg-amber-500/15"
                       >
                         <span className="font-semibold text-zinc-100">{entry.name}</span>
@@ -921,10 +946,7 @@ export function RegexBuilderPanel() {
                     ))
                   ) : (
                     <button
-                      onMouseDown={(e) => {
-                        e.preventDefault();
-                        addBaseItem(baseQuery);
-                      }}
+                      onClick={() => { baseInputRef.current?.focus(); addBaseItem(baseQuery); }}
                       className="flex w-full items-center gap-1.5 rounded-md px-2.5 py-1.5 text-left text-xs text-amber-200 hover:bg-amber-500/15"
                     >
                       <Plus className="h-3.5 w-3.5" />
@@ -939,6 +961,7 @@ export function RegexBuilderPanel() {
             <div className="mt-1.5 flex flex-wrap gap-1">
               {baseItems.map((name) => (
                 <button
+                  aria-label={`Remove ${name}`}
                   key={name}
                   onClick={() => removeBaseItem(name)}
                   className="inline-flex items-center gap-1 rounded-full border border-amber-400/60 bg-amber-500/20 px-2 py-0.5 text-[10px] font-bold text-amber-100 hover:bg-amber-500/30"
@@ -995,6 +1018,7 @@ export function RegexBuilderPanel() {
               <div className="relative flex-1">
                 <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
                 <input
+                  aria-label="Find stats"
                   type="text"
                   value={statQuery}
                   onChange={(e) => updateRegexDraft({ statQuery: e.target.value })}
@@ -1070,6 +1094,7 @@ export function RegexBuilderPanel() {
                         </span>
                       )}
                       <button
+                        aria-label={`Remove stat ${def.label}`}
                         onClick={() => toggleStat(rule.statId, def.defaultIntent)}
                         className="ml-0.5 text-zinc-400 hover:text-white"
                       >
@@ -1167,6 +1192,7 @@ export function RegexBuilderPanel() {
 
             <div className="mt-1.5 flex items-center gap-1">
               <input
+                aria-label="Preset name"
                 value={presetName}
                 onChange={(e) => updateRegexDraft({ presetName: e.target.value })}
                 onKeyDown={(e) => {
@@ -1347,6 +1373,7 @@ export function RegexBuilderPanel() {
             </button>
             {regexTesterOpen && (
               <textarea
+                aria-label="Sample item text"
                 value={testSample}
                 onChange={(e) => setTestSample(e.target.value)}
                 rows={4}

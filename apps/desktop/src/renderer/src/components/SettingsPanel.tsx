@@ -161,6 +161,12 @@ export function SettingsPanel() {
     }
   }, [activeSettingsTab, enabledPluginTabs]);
 
+  useEffect(() => {
+    const tab = document.getElementById('settings-tab-' + activeSettingsTab);
+    tab?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    document.getElementById('settings-content')?.scrollTo?.(0, 0);
+  }, [activeSettingsTab]);
+
   // Interactive global key listener while recording a new hotkey binding
   useEffect(() => {
     if (!recordingKey) return;
@@ -241,10 +247,24 @@ export function SettingsPanel() {
   return (
     <div className="flex h-full flex-col gap-3 overflow-hidden">
       {/* TABBED SETTINGS NAVIGATION BAR: General / Core + Dedicated Tab per Active Plugin */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-zinc-800/90 bg-obsidian-900/95 px-2.5 py-2">
-        <div role="tablist" aria-label="Settings Sections" className="flex flex-wrap items-center gap-1">
+      <div className="flex shrink-0 items-center justify-between gap-2 rounded-2xl border border-zinc-800/90 bg-obsidian-900/95 px-2.5 py-2">
+        <div role="tablist" aria-label="Settings sections" className="tool-navigation min-w-0 flex-1"
+          onKeyDown={(event) => {
+            const tabs = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+            const index = tabs.indexOf(event.target as HTMLButtonElement);
+            if (index < 0) return;
+            const next = { ArrowRight: index + 1, ArrowLeft: index - 1, Home: 0, End: tabs.length - 1 };
+            if (!Object.hasOwn(next, event.key)) return;
+            event.preventDefault();
+            const tab = tabs[(next[event.key as keyof typeof next] + tabs.length) % tabs.length];
+            tab.focus();
+            tab.click();
+          }}>
           <button
             role="tab"
+            tabIndex={activeSettingsTab === 'general' ? 0 : -1}
+            id="settings-tab-general"
+            aria-controls="settings-content"
             aria-selected={activeSettingsTab === 'general'}
             onClick={() => setActiveSettingsTab('general')}
             className={cn(
@@ -255,7 +275,7 @@ export function SettingsPanel() {
             )}
           >
             <SlidersHorizontal className="h-3.5 w-3.5" />
-            General &amp; Plugins
+            General
           </button>
 
           {enabledPluginTabs.length > 0 && (
@@ -269,6 +289,11 @@ export function SettingsPanel() {
               <button
                 key={snapshot.manifest.id}
                 role="tab"
+                aria-label={descriptor.tabLabel}
+                title={descriptor.tabLabel}
+                tabIndex={isActive ? 0 : -1}
+                id={`settings-tab-${snapshot.manifest.id}`}
+                aria-controls="settings-content"
                 aria-selected={isActive}
                 onClick={() => setActiveSettingsTab(snapshot.manifest.id)}
                 className={cn(
@@ -279,13 +304,13 @@ export function SettingsPanel() {
                 )}
               >
                 <Icon className="h-3.5 w-3.5" />
-                {descriptor.tabLabel}
+                <span>{descriptor.tabLabel}</span>
               </button>
             );
           })}
         </div>
 
-        <div className="flex items-center gap-2 pr-1 text-[10px] text-zinc-400">
+        <div className="tool-count flex items-center gap-2 pr-1 text-[10px] text-zinc-400">
           <span className="inline-flex items-center gap-1 rounded-full border border-zinc-800 bg-obsidian-950 px-2 py-0.5 font-mono">
             <Puzzle className="h-3 w-3 text-amber-400" />
             {enabledCount}/{plugins.length || RENDERER_PLUGINS.length} active
@@ -294,7 +319,7 @@ export function SettingsPanel() {
       </div>
 
       {/* TAB CONTENT AREA */}
-      <div className="min-h-0 flex-1 overflow-y-auto pr-1">
+      <div role="tabpanel" id="settings-content" aria-labelledby={`settings-tab-${activeSettingsTab}`} tabIndex={0} className="min-h-0 flex-1 overflow-y-auto pr-1">
         {activePluginEntry ? (
           <PluginErrorBoundary
             key={activePluginEntry.snapshot.manifest.id}
@@ -326,7 +351,7 @@ export function SettingsPanel() {
                 </span>
               </div>
 
-              <div className="mt-2.5 grid grid-cols-1 gap-2 lg:grid-cols-3">
+              <div className="mt-2.5 grid grid-cols-1 gap-2 @min-[50rem]/tool:grid-cols-3">
                 {plugins.map((snap) => {
                   const desc = getRendererPlugin(snap.manifest.id);
                   const Icon = desc?.icon ?? Puzzle;
@@ -426,7 +451,10 @@ export function SettingsPanel() {
                         </div>
                         {snap.enabled && desc ? (
                           <button
-                            onClick={() => setActiveSettingsTab(snap.manifest.id)}
+                            onClick={() => {
+                              setActiveSettingsTab(snap.manifest.id);
+                              document.getElementById('settings-tab-' + snap.manifest.id)?.focus();
+                            }}
                             className="inline-flex shrink-0 items-center gap-0.5 rounded-md border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 text-[10px] font-semibold text-amber-200 hover:bg-amber-500/20"
                           >
                             Configure
@@ -445,7 +473,7 @@ export function SettingsPanel() {
             {/* CORE SYSTEM SETTINGS: 2-COLUMN GRID */}
             <div className="grid grid-cols-12 gap-3">
               {/* LEFT COLUMN: Overlay Layouts, Appearance & Client.txt */}
-              <div className="col-span-12 space-y-3 lg:col-span-7">
+              <div className="col-span-12 space-y-3 @min-[50rem]/tool:col-span-7">
                 {/* Overlay Placement Presets & Size Memory */}
                 <div className="rounded-2xl border border-zinc-800/90 bg-obsidian-900/92 p-3.5 space-y-2.5">
                   <div className="flex items-center justify-between">
@@ -495,6 +523,7 @@ export function SettingsPanel() {
                             </div>
                           </div>
                           <select
+                            aria-label={`Position for ${row.label}`}
                             value={cfg.anchor}
                             onChange={(e) =>
                               void updatePanelLayout(row.id, {
@@ -524,6 +553,7 @@ export function SettingsPanel() {
                         </span>
                       </div>
                       <input
+                        aria-label="Overlay opacity"
                         type="range"
                         min={0.55}
                         max={1}
@@ -537,7 +567,7 @@ export function SettingsPanel() {
                     </div>
 
                     <label className="flex cursor-pointer items-center justify-between rounded-xl border border-zinc-800/80 bg-obsidian-950/60 px-3 py-1.5 text-xs text-zinc-200">
-                      <span>Show Top HUD Pill</span>
+                      <span>Show HUD and route cards</span>
                       <input
                         type="checkbox"
                         checked={settings.hudVisible}
@@ -555,12 +585,14 @@ export function SettingsPanel() {
                   </label>
                   <div className="mt-2 flex gap-1.5">
                     <input
+                      aria-label="Client.txt path"
                       value={settings.clientLogPath}
                       onChange={(e) => void updateSettings({ clientLogPath: e.target.value })}
                       placeholder="Auto-detected from Steam or Standalone install..."
                       className="min-w-0 flex-1 rounded-lg border border-zinc-800 bg-obsidian-950 px-2.5 py-1.5 font-mono text-[10px] text-zinc-200 focus:border-amber-500/50 focus:outline-none"
                     />
                     <button
+                      aria-label="Browse for Client.txt"
                       onClick={() => void handlePickLog()}
                       className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-obsidian-850 px-2.5 py-1.5 text-[11px] text-zinc-200 hover:border-zinc-500"
                     >
@@ -647,7 +679,7 @@ export function SettingsPanel() {
               </div>
 
               {/* RIGHT COLUMN: Hotkeys, GitHub Auto-Updater & Local SQLite Cache */}
-              <div className="col-span-12 space-y-3 lg:col-span-5">
+              <div className="col-span-12 space-y-3 @min-[50rem]/tool:col-span-5">
                 <div className="rounded-2xl border border-zinc-800/90 bg-obsidian-900/92 p-3.5">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-1.5">
@@ -721,6 +753,7 @@ export function SettingsPanel() {
 
                   <div className="flex items-center gap-1.5">
                     <input
+                      aria-label="Update repository"
                       value={repoDraft}
                       onChange={(e) => setRepoDraft(e.target.value)}
                       onBlur={() => void handleSaveGithubRepo()}
@@ -771,6 +804,7 @@ export function SettingsPanel() {
                       <div className="flex items-center gap-1">
                         {updateState.releaseUrl && (
                           <button
+                            aria-label="Open release page"
                             onClick={() =>
                               void window.poetoolkit.openExternalUrl(updateState.releaseUrl!)
                             }

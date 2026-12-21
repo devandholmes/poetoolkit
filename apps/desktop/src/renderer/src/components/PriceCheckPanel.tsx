@@ -470,9 +470,9 @@ export function PriceCheckPanel({ compactOverlay = false }: PriceCheckPanelProps
   // ---- COMPACT FLOATING OVERLAY CONTENT (lives inside draggable/resizable FloatingOverlayCard) ----
   if (compactOverlay) {
     return (
-      <div className="flex h-full flex-col gap-2 overflow-hidden">
+      <div className="tool-workspace flex h-full flex-col gap-2 overflow-hidden">
         {!item ? (
-          <div className="flex flex-1 items-center justify-center p-5 text-center text-xs text-zinc-400">
+          <div className="price-empty flex flex-1 items-center justify-center p-5 text-center text-xs text-zinc-400">
             Hover an item in Path of Exile 2 and press{' '}
             <kbd className="mx-1 rounded bg-zinc-800 px-1.5 py-0.5 text-amber-300">
               {settings.hotkeys.priceCheck}
@@ -614,6 +614,7 @@ export function PriceCheckPanel({ compactOverlay = false }: PriceCheckPanelProps
                       >
                         <div className="flex min-w-0 items-center gap-1.5">
                           <input
+                            aria-label={`Include modifier: ${mod.displayText}`}
                             type="checkbox"
                             checked={isEnabled}
                             onChange={() => handleToggleMod(mod.id)}
@@ -639,6 +640,7 @@ export function PriceCheckPanel({ compactOverlay = false }: PriceCheckPanelProps
                         </div>
                         {firstVal !== undefined && (
                           <input
+                            aria-label={`Minimum for ${mod.displayText}`}
                             type="number"
                             value={filter?.min ?? ''}
                             onClick={(e) => e.stopPropagation()}
@@ -704,9 +706,9 @@ export function PriceCheckPanel({ compactOverlay = false }: PriceCheckPanelProps
 
   // ---- STREAMLINED COMPANION MODE VIEW ----
   return (
-    <div className="flex h-full flex-col gap-3 overflow-hidden">
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
+    <div className="tool-workspace flex h-full flex-col gap-3 overflow-hidden">
+      <div className="price-toolbar flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={() => void captureClipboardItem()}
             className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-200 transition hover:bg-amber-500/25"
@@ -715,6 +717,7 @@ export function PriceCheckPanel({ compactOverlay = false }: PriceCheckPanelProps
             Read Clipboard
           </button>
           <button
+            aria-expanded={pasteOpen}
             onClick={() => setPasteOpen((v) => !v)}
             className="rounded-lg border border-zinc-800 bg-obsidian-900 px-2.5 py-1.5 text-xs text-zinc-300 hover:border-zinc-600"
           >
@@ -753,6 +756,7 @@ export function PriceCheckPanel({ compactOverlay = false }: PriceCheckPanelProps
       {pasteOpen && (
         <div className="rounded-xl border border-zinc-800 bg-obsidian-900/95 p-3">
           <textarea
+            aria-label="Copied item text"
             value={pasteDraft}
             onChange={(e) => setPasteDraft(e.target.value)}
             rows={4}
@@ -780,7 +784,7 @@ export function PriceCheckPanel({ compactOverlay = false }: PriceCheckPanelProps
       )}
 
       {!item ? (
-        <div className="flex flex-1 flex-col items-center justify-center rounded-2xl border border-dashed border-zinc-800 bg-obsidian-900/40 p-8 text-center">
+        <div className="price-empty flex flex-1 flex-col items-center justify-center rounded-2xl border border-dashed border-zinc-800 bg-obsidian-900/40 p-3 text-center">
           <Sparkles className="h-7 w-7 text-amber-400/70" />
           <p className="mt-2 text-xs text-zinc-400">
             Hover an item in PoE 2 and press <strong>{settings.hotkeys.priceCheck}</strong>, or pick a sample above.
@@ -789,12 +793,12 @@ export function PriceCheckPanel({ compactOverlay = false }: PriceCheckPanelProps
       ) : (
         <>
           {itemInsights}
-          <div className="grid min-h-0 flex-1 grid-cols-12 gap-3">
+          <div className="tool-split grid min-h-0 flex-1 grid-cols-12 gap-3">
           {/* Left: Parsed Item & Mod Filter Selector */}
           <div className="col-span-6 flex min-h-0 flex-col overflow-hidden rounded-xl border border-zinc-800/90 bg-obsidian-900/80">
             <div className={cn('border-b px-3.5 py-2.5', rarityStyle.border, rarityStyle.bg)}>
-              <div className="flex items-start justify-between gap-2">
-                <div>
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="min-w-0 flex-[1_1_11rem] [overflow-wrap:anywhere]">
                   <h2 className={cn('text-sm font-bold leading-tight', rarityStyle.text)}>
                     {item.name}
                   </h2>
@@ -814,7 +818,7 @@ export function PriceCheckPanel({ compactOverlay = false }: PriceCheckPanelProps
                     )}
                   </div>
                 </div>
-                <div className="flex items-center gap-2 text-[11px]">
+                <div className="flex shrink-0 items-center gap-2 text-[11px]">
                   <label className="inline-flex cursor-pointer items-center gap-1 text-zinc-300">
                     <input
                       type="checkbox"
@@ -859,6 +863,7 @@ export function PriceCheckPanel({ compactOverlay = false }: PriceCheckPanelProps
                     >
                       <div className="flex min-w-0 flex-1 items-center gap-2">
                         <input
+                          aria-label={`Include modifier: ${mod.displayText}`}
                           type="checkbox"
                           checked={isEnabled}
                           onChange={() => handleToggleMod(mod.id)}
@@ -888,6 +893,7 @@ export function PriceCheckPanel({ compactOverlay = false }: PriceCheckPanelProps
                       </div>
                       {firstRange !== undefined && (
                         <input
+                          aria-label={`Minimum for ${mod.displayText}`}
                           type="number"
                           value={filter?.min ?? ''}
                           onChange={(e) => handleModMinChange(mod.id, e.target.value)}

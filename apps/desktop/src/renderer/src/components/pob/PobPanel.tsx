@@ -337,7 +337,7 @@ export function PobPanel({ compactOverlay }: RendererPluginPanelProps) {
   };
 
   return (
-    <div className="flex h-full flex-col gap-2.5 overflow-hidden text-xs">
+    <div className="tool-workspace flex h-full flex-col gap-2.5 overflow-hidden text-xs">
       {/* TOP BUILD MANAGEMENT BAR */}
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-800/90 bg-obsidian-900/92 px-2.5 py-2">
         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
@@ -621,12 +621,14 @@ export function PobPanel({ compactOverlay }: RendererPluginPanelProps) {
           </div>
           <div className="flex gap-2">
             <input
+              aria-label="Imported build name"
               value={importName}
               onChange={(e) => setImportName(e.target.value)}
               placeholder="Optional build name..."
               className="w-52 rounded-lg border border-zinc-800 bg-obsidian-950 px-2.5 py-1.5 text-xs text-zinc-100 focus:border-amber-500/50 focus:outline-none"
             />
             <input
+              aria-label="Build import code or link"
               value={importInput}
               onChange={(e) => setImportInput(e.target.value)}
               placeholder="Paste https://pobb.in/..., PoB share code, <PathOfBuilding2> XML, or .build JSON..."
@@ -648,12 +650,14 @@ export function PobPanel({ compactOverlay }: RendererPluginPanelProps) {
       {showNewBuildBox && (
         <div className="flex flex-wrap items-center gap-2 rounded-xl border border-zinc-700 bg-obsidian-900/95 p-3">
           <input
+            aria-label="New build name"
             value={newBuildName}
             onChange={(e) => setNewBuildName(e.target.value)}
             placeholder="Build name (e.g. Lightning Arrow Deadeye)"
             className="min-w-[180px] flex-1 rounded-lg border border-zinc-800 bg-obsidian-950 px-2.5 py-1.5 text-xs text-zinc-100 focus:border-amber-500/50 focus:outline-none"
           />
           <select
+            aria-label="New build class"
             value={newBuildClass}
             onChange={(e) => setNewBuildClass(e.target.value)}
             className="rounded-lg border border-zinc-800 bg-obsidian-950 px-2.5 py-1.5 text-xs text-zinc-100 focus:outline-none"
@@ -720,7 +724,7 @@ export function PobPanel({ compactOverlay }: RendererPluginPanelProps) {
       ) : (
         <>
           {/* LIVE UPSTREAM LUA CALCULATION SUMMARY HEADER */}
-          <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-5">
+          <div className="grid grid-cols-2 gap-1.5 @min-[34rem]/tool:grid-cols-5">
             <div className="rounded-xl border border-amber-500/25 bg-obsidian-900/90 px-2.5 py-1.5">
               <div className="flex items-center justify-between text-[9px] uppercase text-zinc-500">
                 <span>Combined DPS</span>
@@ -781,7 +785,7 @@ export function PobPanel({ compactOverlay }: RendererPluginPanelProps) {
               <div className="text-[9px] text-zinc-500">Str / Dex / Int</div>
             </div>
 
-            <div className="col-span-2 rounded-xl border border-zinc-800/90 bg-obsidian-900/90 px-2.5 py-1.5 sm:col-span-1">
+            <div className="col-span-2 rounded-xl border border-zinc-800/90 bg-obsidian-900/90 px-2.5 py-1.5 @min-[34rem]/tool:col-span-1">
               <div className="flex items-center justify-between text-[9px] uppercase text-zinc-500">
                 <span>Resistances</span>
                 <Flame className="h-3 w-3 text-orange-400" />
@@ -906,7 +910,7 @@ export function PobPanel({ compactOverlay }: RendererPluginPanelProps) {
           <div className="min-h-0 flex-1 overflow-hidden">
             {/* 1. GEAR & ITEMS */}
             {subTab === 'gear' && (
-              <div className="flex h-full flex-col gap-2 overflow-hidden">
+              <div className="tool-workspace flex h-full flex-col gap-2 overflow-hidden">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-[11px] text-zinc-400">
                     Copy any item in PoE 2 (<kbd className="rounded bg-zinc-800 px-1 font-mono text-[10px] text-amber-300">Ctrl+C</kbd>) for live HUD deltas, or inspect prefixes &amp; suffixes below.
@@ -952,6 +956,7 @@ export function PobPanel({ compactOverlay }: RendererPluginPanelProps) {
                       </button>
                     </div>
                     <textarea
+                      aria-label="Copied item text"
                       rows={4}
                       value={pasteItemText}
                       onChange={(e) => setPasteItemText(e.target.value)}
@@ -983,7 +988,7 @@ export function PobPanel({ compactOverlay }: RendererPluginPanelProps) {
                 <div
                   className={cn(
                     'grid min-h-0 flex-1 gap-1.5 overflow-y-auto pr-1',
-                    compactOverlay ? 'grid-cols-1' : 'grid-cols-1 md:grid-cols-2',
+                    compactOverlay ? 'grid-cols-1' : 'grid-cols-1 @min-[42rem]/tool:grid-cols-2',
                   )}
                 >
                   {POB_EQUIPMENT_SLOTS.map((slot) => {
@@ -1135,10 +1140,11 @@ export function PobPanel({ compactOverlay }: RendererPluginPanelProps) {
 
             {/* 2. EMBEDDED PASSIVE TREE + PLANNED PROGRESSION QUEUE */}
             {subTab === 'tree' && (
-              <div className="grid h-full grid-cols-12 gap-2 overflow-hidden">
-                <div className="col-span-12 flex min-h-0 flex-col overflow-hidden rounded-xl border border-zinc-800 bg-obsidian-950/90 lg:col-span-8">
+              <div className="tool-tree grid h-full grid-cols-12 gap-2 overflow-hidden">
+                <div className="col-span-12 flex min-h-0 flex-col overflow-hidden rounded-xl border border-zinc-800 bg-obsidian-950/90 @min-[50rem]/tool:col-span-8">
                   <div className="flex items-center justify-between gap-2 border-b border-zinc-800 px-2.5 py-1.5">
                     <input
+                      aria-label="Find passive skills"
                       value={treeSearch}
                       onChange={(e) => setTreeSearch(e.target.value)}
                       placeholder="Filter passive nodes or stats..."
@@ -1183,7 +1189,7 @@ export function PobPanel({ compactOverlay }: RendererPluginPanelProps) {
                 </div>
 
                 {/* Planned Progression Queue Sidebar */}
-                <div className="col-span-12 flex min-h-0 flex-col rounded-xl border border-zinc-800 bg-obsidian-900/80 p-2.5 lg:col-span-4">
+                <div className="col-span-12 flex min-h-0 flex-col rounded-xl border border-zinc-800 bg-obsidian-900/80 p-2.5 @min-[50rem]/tool:col-span-4">
                   <div className="flex items-center justify-between border-b border-zinc-800 pb-1.5">
                     <span className="text-[11px] font-bold uppercase tracking-wider text-sky-300">
                       Next Passive Queue ({nextPlannedPreview.length})
@@ -1270,9 +1276,10 @@ export function PobPanel({ compactOverlay }: RendererPluginPanelProps) {
             {/* 3. SKILLS & CONFIG */}
             {subTab === 'skills' && (
               <div className="grid h-full grid-cols-12 gap-2.5 overflow-y-auto pr-1">
-                <div className="col-span-12 space-y-2 lg:col-span-7">
+                <div className="col-span-12 space-y-2 @min-[50rem]/tool:col-span-7">
                   <div className="flex items-center gap-1.5">
                     <input
+                      aria-label="Skill gem name"
                       value={newGemName}
                       onChange={(e) => setNewGemName(e.target.value)}
                       onKeyDown={(e) => {
@@ -1312,6 +1319,7 @@ export function PobPanel({ compactOverlay }: RendererPluginPanelProps) {
                           <div className="flex items-center justify-between gap-2">
                             <div className="flex items-center gap-2">
                               <input
+                                aria-label={`Enable skill group ${gIdx + 1}`}
                                 type="checkbox"
                                 checked={group.enabled}
                                 onChange={(e) => {
@@ -1350,6 +1358,7 @@ export function PobPanel({ compactOverlay }: RendererPluginPanelProps) {
                                 </button>
                               )}
                               <button
+                                aria-label={`Remove skill group ${gIdx + 1}`}
                                 type="button"
                                 onClick={() => {
                                   const next = pobActiveBuild.skillGroups.filter((_, i) => i !== gIdx);
@@ -1417,7 +1426,7 @@ export function PobPanel({ compactOverlay }: RendererPluginPanelProps) {
                 </div>
 
                 {/* Combat & Environment Configuration */}
-                <div className="col-span-12 space-y-2.5 rounded-xl border border-zinc-800 bg-obsidian-900/80 p-3 lg:col-span-5">
+                <div className="col-span-12 space-y-2.5 rounded-xl border border-zinc-800 bg-obsidian-900/80 p-3 @min-[50rem]/tool:col-span-5">
                   <div className="text-[11px] font-bold uppercase tracking-wider text-amber-300">
                     Combat &amp; Boss Configuration
                   </div>
@@ -1425,6 +1434,7 @@ export function PobPanel({ compactOverlay }: RendererPluginPanelProps) {
                   <div className="space-y-1">
                     <label className="text-[10px] text-zinc-400">Enemy Preset</label>
                     <select
+                      aria-label="Enemy boss type"
                       value={pobActiveBuild.config.enemyIsBoss}
                       onChange={(e) =>
                         void pobSaveBuild(
@@ -1477,7 +1487,7 @@ export function PobPanel({ compactOverlay }: RendererPluginPanelProps) {
             {/* 5. SNAPSHOTS & NOTES */}
             {subTab === 'snapshots' && (
               <div className="grid h-full grid-cols-12 gap-2.5 overflow-y-auto pr-1">
-                <div className="col-span-12 space-y-2 rounded-xl border border-zinc-800 bg-obsidian-900/80 p-3 lg:col-span-6">
+                <div className="col-span-12 space-y-2 rounded-xl border border-zinc-800 bg-obsidian-900/80 p-3 @min-[50rem]/tool:col-span-6">
                   <div className="flex items-center justify-between">
                     <span className="text-[11px] font-bold uppercase tracking-wider text-amber-300">
                       Progression Snapshots
@@ -1489,6 +1499,7 @@ export function PobPanel({ compactOverlay }: RendererPluginPanelProps) {
 
                   <div className="flex gap-1.5">
                     <input
+                      aria-label="Snapshot name"
                       value={snapshotLabel}
                       onChange={(e) => setSnapshotLabel(e.target.value)}
                       placeholder={`Label (e.g. Act 3 - Lv ${pobActiveBuild.level})`}
@@ -1547,6 +1558,7 @@ export function PobPanel({ compactOverlay }: RendererPluginPanelProps) {
                               Restore
                             </button>
                             <button
+                              aria-label={`Delete snapshot ${snap.label}`}
                               type="button"
                               onClick={() => void handleDeleteSnapshot(snap.id)}
                               className="rounded p-1 text-zinc-500 hover:text-red-300"
@@ -1561,12 +1573,13 @@ export function PobPanel({ compactOverlay }: RendererPluginPanelProps) {
                 </div>
 
                 {/* Build Identity & Notes */}
-                <div className="col-span-12 flex flex-col gap-2 rounded-xl border border-zinc-800 bg-obsidian-900/80 p-3 lg:col-span-6">
+                <div className="col-span-12 flex flex-col gap-2 rounded-xl border border-zinc-800 bg-obsidian-900/80 p-3 @min-[50rem]/tool:col-span-6">
                   <div className="text-[11px] font-bold uppercase tracking-wider text-amber-300">
                     Character &amp; Build Notes
                   </div>
                   <div className="grid grid-cols-3 gap-1.5">
                     <select
+                      aria-label="Character class"
                       value={pobActiveBuild.className}
                       onChange={(e) =>
                         void pobUpdatePassives({
@@ -1583,6 +1596,7 @@ export function PobPanel({ compactOverlay }: RendererPluginPanelProps) {
                       ))}
                     </select>
                     <input
+                      aria-label="Ascendancy"
                       value={pobActiveBuild.ascendancyName}
                       onChange={(e) =>
                         void pobUpdatePassives({
@@ -1594,6 +1608,7 @@ export function PobPanel({ compactOverlay }: RendererPluginPanelProps) {
                       className="rounded-lg border border-zinc-800 bg-obsidian-950 px-2 py-1 text-xs text-zinc-100"
                     />
                     <input
+                      aria-label="Character level"
                       type="number"
                       min={1}
                       max={100}
@@ -1608,6 +1623,7 @@ export function PobPanel({ compactOverlay }: RendererPluginPanelProps) {
                     />
                   </div>
                   <textarea
+                    aria-label="Build notes"
                     rows={8}
                     value={notesDraft}
                     onChange={(e) => setNotesDraft(e.target.value)}
@@ -1637,6 +1653,7 @@ function SupportGemAdder({ onAdd }: { onAdd: (name: string) => void }) {
   return (
     <div className="flex gap-1 pt-1">
       <input
+        aria-label="Support gem name"
         value={val}
         onChange={(e) => setVal(e.target.value)}
         onKeyDown={(e) => {

@@ -16,6 +16,7 @@ export default defineConfig({
       'docs/examples/**/*.test.ts',
       'apps/desktop/src/main/**/*.test.ts',
       'apps/desktop/src/renderer/src/store/**/*.test.ts',
+      'apps/desktop/src/renderer/src/**/*.test.tsx',
     ],
     environment: 'node',
     coverage: {

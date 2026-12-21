@@ -22,7 +22,10 @@ export function SessionTools() {
     if (busy) return;
     let live = true;
     window.poetoolkit.addonSession('read').then(value => {
-      if (live) setSession(value);
+      if (live) {
+        setSession(value);
+        setFailed(false);
+      }
     }).catch(() => { if (live) setFailed(true); });
     return () => { live = false; };
   }, [zone, level, busy]);
@@ -47,8 +50,9 @@ export function SessionTools() {
   }
 
   const elapsed = session ? (session.end ?? now) - session.start : 0;
-  return <fieldset disabled={busy} className="min-w-0 space-y-3 text-sm tabular-nums">
+  return <fieldset aria-busy={busy} disabled={busy} className="min-w-0 space-y-3 text-sm tabular-nums">
     <p className="text-xs text-zinc-400">Record deaths and map results manually. Disabling Community Addons or quitting clears this session.</p>
+    {!failed && session === undefined && <p role="status">Loading session…</p>}
     {failed && <p role="alert">Session unavailable. <button className={button} onClick={() => send('read')}>Refresh</button></p>}
     <div className="flex flex-wrap items-center gap-3">
       {session && <strong className="text-amber-200">{active ? 'Playing' : 'Finished'} {clock(elapsed)}

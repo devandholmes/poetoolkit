@@ -597,6 +597,7 @@ export function StashRailCalibrator() {
           {/* Add an empty or additional Public tab name so placement order stays exact */}
           <div className="mt-1.5 flex gap-1">
             <input
+              aria-label="New public tab name"
               type="text"
               value={newPublicTabName}
               onChange={(e) => setNewPublicTabName(e.target.value)}
