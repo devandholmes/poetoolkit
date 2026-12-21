@@ -124,3 +124,11 @@ describe('subscribeBridgeEvents', () => {
     expect(t.sent()).toContainEqual(['event:gameLog', { ...partyEvent, isOwnCharacter: false }]);
   });
 });
+
+it('forwards whispers without logging the sender or private message', async () => {
+  await setup();
+  const event: GameLogEvent = { type: 'whisper', direction: 'from', player: 'PrivatePlayer', message: 'PrivateText', timestamp: 't' };
+  t.emitGameLog(event);
+  expect(t.sent()).toContainEqual(['event:gameLog', event]);
+  expect(JSON.stringify(vi.mocked(t.ctx.log).mock.calls)).not.toMatch(/PrivatePlayer|PrivateText/);
+});
