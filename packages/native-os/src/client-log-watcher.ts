@@ -89,66 +89,63 @@ export function parseClientLogLine(line: string): GameLogEvent | null {
   return null;
 }
 
+const CHUNK_BYTES = 128 * 1024;
+const MAX_FRAGMENT = 64 * 1024;
+
+interface Tail {
+  path: string;
+  offset: number;
+  identity?: string;
+  fragment: Buffer;
+  reading: boolean;
+}
+
 /**
  * OS-independent incremental byte-offset tailer for Path of Exile 2's `Client.txt`.
  * Reads only newly appended bytes so multi-hundred-MB log files use near-zero CPU/RAM.
  */
 export class IncrementalClientLogWatcher implements IGameLogWatcher {
-  private watchedPath: string | null = null;
-  private lastOffset = 0;
-  private remainder = '';
+  private tail: Tail | null = null;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
   private listeners = new Set<(event: GameLogEvent) => void>();
-  private reading = false;
 
   async start(filePath: string): Promise<void> {
     this.stop();
     if (!filePath || !fs.existsSync(filePath)) {
       this.emit({
         type: 'log-error',
-        message: filePath
-          ? `Client.txt not found at: ${filePath}`
-          : 'Client.txt path is not configured.',
+        message: filePath ? 'Client.txt not found at: ' + filePath : 'Client.txt path is not configured.',
       });
       return;
     }
 
-    this.watchedPath = filePath;
+    // Object identity distinguishes restarts even when the path is unchanged.
+    const tail: Tail = { path: filePath, offset: 0, fragment: Buffer.alloc(0), reading: false };
+    this.tail = tail;
     try {
-      const stat = await fs.promises.stat(filePath);
-      // Scan the trailing 128 KB once on startup to detect the current zone immediately
-      // (skip emitting historical vendor-interaction dialogue lines during bootstrap).
-      const bootstrapBytes = Math.min(stat.size, 128 * 1024);
-      const bootstrapStart = stat.size - bootstrapBytes;
-      await this.readRange(filePath, bootstrapStart, bootstrapBytes, true);
-      this.lastOffset = stat.size;
-      this.emit({ type: 'log-attached', path: filePath });
+      await this.readAvailable(tail, true);
     } catch (err) {
+      if (tail !== this.tail) return;
+      this.tail = null;
       this.emit({
         type: 'log-error',
         message: err instanceof Error ? err.message : 'Unable to read Client.txt',
       });
       return;
     }
-
-    // Lightweight 750ms incremental size poll (reliable across Windows/NTFS file locking where fs.watch misses appends)
-    this.pollTimer = setInterval(() => {
-      void this.pollNewBytes();
-    }, 750);
+    if (tail !== this.tail) return;
+    this.pollTimer = setInterval(() => { void this.pollNewBytes(); }, 750);
+    this.emit({ type: 'log-attached', path: filePath });
   }
 
   stop(): void {
-    if (this.pollTimer) {
-      clearInterval(this.pollTimer);
-      this.pollTimer = null;
-    }
-    this.watchedPath = null;
-    this.lastOffset = 0;
-    this.remainder = '';
+    if (this.pollTimer) clearInterval(this.pollTimer);
+    this.pollTimer = null;
+    this.tail = null;
   }
 
   getWatchedPath(): string | null {
-    return this.watchedPath;
+    return this.tail?.path ?? null;
   }
 
   onEvent(listener: (event: GameLogEvent) => void): () => void {
@@ -165,76 +162,82 @@ export class IncrementalClientLogWatcher implements IGameLogWatcher {
   }
 
   private async pollNewBytes(): Promise<void> {
-    if (this.reading || !this.watchedPath) return;
-    this.reading = true;
+    const tail = this.tail;
+    if (!tail || tail.reading) return;
+    tail.reading = true;
     try {
-      const stat = await fs.promises.stat(this.watchedPath);
-      if (stat.size < this.lastOffset) {
-        // Log rotated or truncated
-        this.lastOffset = 0;
-        this.remainder = '';
-      }
-      const delta = stat.size - this.lastOffset;
-      if (delta > 0) {
-        await this.readRange(this.watchedPath, this.lastOffset, delta);
-        this.lastOffset = stat.size;
-      }
+      await this.readAvailable(tail, false);
     } catch {
-      // Transient lock during game write — retry on next tick
+      // Transient file lock or rotation. Retry from the last successful read.
     } finally {
-      this.reading = false;
+      tail.reading = false;
     }
   }
 
-  private async readRange(
-    filePath: string,
-    offset: number,
-    length: number,
-    isBootstrap = false,
-  ): Promise<void> {
-    if (length <= 0) return;
-    const handle = await fs.promises.open(filePath, 'r');
+  private async readAvailable(tail: Tail, bootstrap: boolean): Promise<void> {
+    const handle = await fs.promises.open(tail.path, 'r');
     try {
-      const buffer = Buffer.alloc(length);
-      const { bytesRead } = await handle.read(buffer, 0, length, offset);
-      const rawChunk = buffer.subarray(0, bytesRead).toString('utf8');
-      const chunk = isBootstrap ? rawChunk : this.remainder + rawChunk;
-      const lines = chunk.split(/\r?\n/);
-      if (!isBootstrap) {
-        // Retain any unterminated trailing fragment for the next incremental poll tick.
-        this.remainder = lines.pop() ?? '';
-        // Cap remainder against pathologically long non-newline bursts.
-        if (this.remainder.length > 64 * 1024) {
-          this.remainder = '';
+      // Stat the opened handle so replacement cannot mix two files in one read.
+      const stat = await handle.stat({ bigint: true });
+      if (tail !== this.tail) return;
+      if (!stat.isFile()) throw new Error('Expected a Client.txt file.');
+      const identity = [stat.dev, stat.ino].join(':');
+      const size = Number(stat.size);
+      if (bootstrap || tail.identity !== identity || size < tail.offset) {
+        tail.offset = bootstrap ? Math.max(0, size - CHUNK_BYTES) : 0;
+        tail.fragment = Buffer.alloc(0);
+        tail.identity = identity;
+      }
+      if (size === tail.offset) return;
+      const buffer = Buffer.alloc(Math.min(CHUNK_BYTES, size - tail.offset));
+      while (tail.offset < size && tail === this.tail) {
+        const length = Math.min(buffer.length, size - tail.offset);
+        let count = 0;
+        while (count < length) {
+          const { bytesRead } = await handle.read(buffer, count, length - count, tail.offset + count);
+          if (tail !== this.tail || !bytesRead) return;
+          count += bytesRead;
         }
-      }
-      let latestBootstrapZone: GameLogEvent | null = null;
-      // Preserve the latest level-up per character name so a party member's line in the
-      // trailing 128 KB cannot overwrite the player's own level-up before party filtering.
-      const latestBootstrapLevelUpByChar = new Map<string, GameLogEvent>();
-      for (const line of lines) {
-        const parsed = parseClientLogLine(line);
-        if (!parsed) continue;
-        if (isBootstrap) {
-          if (parsed.type === 'zone-entered') {
-            latestBootstrapZone = parsed;
-          } else if (parsed.type === 'level-up') {
-            const key = parsed.characterName.toLowerCase();
-            latestBootstrapLevelUpByChar.delete(key);
-            latestBootstrapLevelUpByChar.set(key, parsed);
-          }
-          continue;
-        }
-        this.emit(parsed);
-      }
-      if (latestBootstrapZone) {
-        this.emit(latestBootstrapZone);
-      }
-      for (const levelUp of latestBootstrapLevelUpByChar.values()) {
-        this.emit(levelUp);
+        tail.offset += count;
+        // Split on LF before decoding so partial UTF-8 sequences survive polls.
+        const bytes = Buffer.concat([tail.fragment, buffer.subarray(0, count)]);
+        const boundary = bytes.lastIndexOf(10) + 1;
+        tail.fragment = bytes.length - boundary > MAX_FRAGMENT
+          ? Buffer.alloc(0) : Buffer.from(bytes.subarray(boundary));
+        if (boundary) this.processLines(tail, bytes.toString('utf8', 0, boundary), bootstrap);
       }
     } finally {
       await handle.close();
+    }
+  }
+
+  private processLines(tail: Tail, chunk: string, isBootstrap: boolean): void {
+    let latestBootstrapZone: GameLogEvent | null = null;
+    // Preserve the latest level-up per character name so a party member's line in the
+    // trailing 128 KB cannot overwrite the player's own level-up before party filtering.
+    const latestBootstrapLevelUpByChar = new Map<string, GameLogEvent>();
+    for (const line of chunk.split('\n')) {
+      if (tail !== this.tail) return;
+      const parsed = parseClientLogLine(line);
+      if (!parsed) continue;
+      if (isBootstrap) {
+        if (parsed.type === 'zone-entered') {
+          latestBootstrapZone = parsed;
+        } else if (parsed.type === 'level-up') {
+          const key = parsed.characterName.toLowerCase();
+          latestBootstrapLevelUpByChar.delete(key);
+          latestBootstrapLevelUpByChar.set(key, parsed);
+        }
+        continue;
+      }
+      this.emit(parsed);
+    }
+    if (latestBootstrapZone) {
+      this.emit(latestBootstrapZone);
+    }
+    for (const levelUp of latestBootstrapLevelUpByChar.values()) {
+      if (tail !== this.tail) return;
+      this.emit(levelUp);
     }
   }
 }
