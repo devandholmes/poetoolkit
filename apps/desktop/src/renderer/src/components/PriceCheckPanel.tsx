@@ -323,7 +323,7 @@ export function PriceCheckPanel({ compactOverlay = false }: PriceCheckPanelProps
 
   const item = parsedItemResult?.item ?? null;
   const links = parsedItemResult?.links;
-  const matchedStatIds = parsedItemResult?.matchedStatIds ?? {};
+  const matchedStatIds = parsedItemResult?.matchedStatIds;
   const activeEstimate = tradeResult?.estimate ?? parsedItemResult?.estimate ?? null;
 
   useEffect(() => {
@@ -347,7 +347,7 @@ export function PriceCheckPanel({ compactOverlay = false }: PriceCheckPanelProps
           item.rarity === 'Rare' &&
           (mod.tier !== undefined ? mod.tier <= 3 : false),
         min: firstVal !== undefined ? Math.floor(firstVal * 0.85) : undefined,
-        tradeStatId: matchedStatIds[mod.id],
+        tradeStatId: matchedStatIds?.[mod.id],
       };
     }
     const nextIncludeBase =
