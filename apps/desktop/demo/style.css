@@ -1,0 +1,6 @@
+body { display: flex; flex-direction: column; background: #101217; }
+#controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 6px 12px;
+  background: #18232e; color: #f4ce86; font: 12px system-ui; z-index: 2147483647; position: relative; }
+#controls select, #controls button { background: #283949; padding: 4px 8px; border-radius: 4px; color: white; }
+#root { flex: 1; min-height: 0; position: relative; transform: translateZ(0); }
+button:disabled { opacity: .5; cursor: not-allowed; }

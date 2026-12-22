@@ -1,3 +1,4 @@
+import { desktopOnly } from '../desktopOnly.js';
 import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
@@ -661,7 +662,7 @@ export function PriceCheckPanel({ compactOverlay = false }: PriceCheckPanelProps
                     <span>Sign in once for live Trade2 API</span>
                     <button
                       onClick={() => void window.poetoolkit.openTradeLoginWindow()}
-                      className="inline-flex items-center gap-1 rounded bg-amber-500/25 px-2 py-1 font-semibold"
+                      className="inline-flex items-center gap-1 rounded bg-amber-500/25 px-2 py-1 font-semibold" {...desktopOnly}
                     >
                       <LogIn className="h-3 w-3" />
                       Sign In
@@ -714,7 +715,7 @@ export function PriceCheckPanel({ compactOverlay = false }: PriceCheckPanelProps
             className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-200 transition hover:bg-amber-500/25"
           >
             <ClipboardPaste className="h-3.5 w-3.5" />
-            Read Clipboard
+            {desktopOnly.disabled ? 'Load sample' : 'Read Clipboard'}
           </button>
           <button
             aria-expanded={pasteOpen}
@@ -948,7 +949,7 @@ export function PriceCheckPanel({ compactOverlay = false }: PriceCheckPanelProps
             <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-zinc-800/90 bg-obsidian-900/80">
               <div className="flex items-center justify-between border-b border-zinc-800/80 px-3 py-2">
                 <span className="text-xs font-semibold text-zinc-200">
-                  Live Listings · {settings.league}
+                  {desktopOnly.disabled ? 'Sample listings' : 'Live Listings'} · {settings.league}
                 </span>
                 <button
                   disabled={searching}
@@ -960,7 +961,7 @@ export function PriceCheckPanel({ compactOverlay = false }: PriceCheckPanelProps
                   ) : (
                     <Search className="h-3.5 w-3.5" />
                   )}
-                  Search Live
+                  {desktopOnly.disabled ? 'Search samples' : 'Search Live'}
                 </button>
               </div>
 
@@ -973,7 +974,7 @@ export function PriceCheckPanel({ compactOverlay = false }: PriceCheckPanelProps
                     </div>
                     <button
                       onClick={() => void window.poetoolkit.openTradeLoginWindow()}
-                      className="mt-2 inline-flex items-center gap-1 rounded bg-amber-500/25 px-2.5 py-1 text-[11px] font-semibold"
+                      className="mt-2 inline-flex items-center gap-1 rounded bg-amber-500/25 px-2.5 py-1 text-[11px] font-semibold" {...desktopOnly}
                     >
                       <LogIn className="h-3 w-3" />
                       Sign In Window
@@ -1001,7 +1002,7 @@ export function PriceCheckPanel({ compactOverlay = false }: PriceCheckPanelProps
                 ) : (
                   <div className="flex h-full items-center justify-center text-center text-xs text-zinc-500">
                     {tradeResult?.error ||
-                      'Click Search Live to fetch comparable items, full Prefix/Suffix rolls, and a trimmed sell-price estimate.'}
+                      (desktopOnly.disabled ? 'Search simulated listings.' : 'Click Search Live to fetch comparable items, full Prefix/Suffix rolls, and a trimmed sell-price estimate.')}
                   </div>
                 )}
               </div>

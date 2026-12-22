@@ -1,3 +1,4 @@
+import { desktopOnly } from '../desktopOnly.js';
 import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowDownToLine,
@@ -594,7 +595,7 @@ export function SettingsPanel() {
                     <button
                       aria-label="Browse for Client.txt"
                       onClick={() => void handlePickLog()}
-                      className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-obsidian-850 px-2.5 py-1.5 text-[11px] text-zinc-200 hover:border-zinc-500"
+                      className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-obsidian-850 px-2.5 py-1.5 text-[11px] text-zinc-200 hover:border-zinc-500" {...desktopOnly}
                     >
                       <FolderOpen className="h-3.5 w-3.5" />
                     </button>
@@ -768,7 +769,7 @@ export function SettingsPanel() {
                         updateState.status === 'checking' || updateState.status === 'downloading'
                       }
                       onClick={() => void checkForUpdates()}
-                      className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/25 disabled:opacity-50"
+                      className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/25 disabled:opacity-50" {...desktopOnly}
                     >
                       {updateState.status === 'checking' ? (
                         <Loader2 className="h-3 w-3 animate-spin" />
@@ -875,7 +876,7 @@ export function SettingsPanel() {
                     <button
                       onClick={() => void clearApiCache()}
                       className="inline-flex items-center gap-1 rounded border border-zinc-700 bg-obsidian-950 px-2 py-0.5 text-[10px] text-zinc-300 hover:border-red-500/45 hover:text-red-300"
-                      title="Clear cached poe.ninja / Trade2 / Wiki API responses (keeps settings & presets)"
+                      title="Clear cached poe.ninja / Trade2 / Wiki API responses (keeps settings & presets)" {...desktopOnly}
                     >
                       <Trash2 className="h-2.5 w-2.5" />
                       Clear API Cache

@@ -17,6 +17,8 @@
     "apps/*"
   ],
   "scripts": {
+    "demo:build": "npm run build --workspace=@poetoolkit/core && vite build apps/desktop/demo --mode browser-demo",
+    "demo": "npm run demo:build && vite preview apps/desktop/demo --host 127.0.0.1 --port 4373 --strictPort",
     "routes:check": "npm run routes:kit && node scripts/check-route-kit.mjs",
     "routes:kit": "npm run build --workspace=@poetoolkit/core && node scripts/build-route-kit.mjs",
     "dev": "npm run dev --workspace=@poetoolkit/desktop",

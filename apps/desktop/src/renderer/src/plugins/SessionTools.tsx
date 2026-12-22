@@ -51,7 +51,7 @@ export function SessionTools() {
 
   const elapsed = session ? (session.end ?? now) - session.start : 0;
   return <fieldset aria-busy={busy} disabled={busy} className="min-w-0 space-y-3 text-sm tabular-nums">
-    <p className="text-xs text-zinc-400">Record deaths and map results manually. Disabling Community Addons or quitting clears this session.</p>
+    <p className="text-xs text-zinc-400">Record deaths and map results manually. {import.meta.env.MODE === 'browser-demo' ? 'This demo saves the session locally across reloads.' : 'Disabling Community Addons or quitting clears this session.'}</p>
     {!failed && session === undefined && <p role="status">Loading session…</p>}
     {failed && <p role="alert">Session unavailable. <button className={button} onClick={() => send('read')}>Refresh</button></p>}
     <div className="flex flex-wrap items-center gap-3">

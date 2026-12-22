@@ -1,3 +1,4 @@
+import { desktopOnly } from '../desktopOnly.js';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
@@ -704,7 +705,7 @@ export function RegexBuilderPanel() {
                   <button
                     disabled={stashDetectingAccount}
                     onClick={() => void detectStashAccount(true)}
-                    className="inline-flex items-center gap-1 rounded-md border border-amber-500/45 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-200 hover:bg-amber-500/25 disabled:opacity-50"
+                    className="inline-flex items-center gap-1 rounded-md border border-amber-500/45 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-200 hover:bg-amber-500/25 disabled:opacity-50" {...desktopOnly}
                   >
                     {stashDetectingAccount ? (
                       <Loader2 className="h-3 w-3 animate-spin" />
@@ -770,7 +771,7 @@ export function RegexBuilderPanel() {
                   <button
                     disabled={stashDetectingAccount}
                     onClick={() => void detectStashAccount(true)}
-                    className="inline-flex items-center gap-1 rounded-md border border-amber-500/45 bg-amber-500/12 px-2 py-1 text-xs font-semibold text-amber-200 hover:bg-amber-500/25 disabled:opacity-40"
+                    className="inline-flex items-center gap-1 rounded-md border border-amber-500/45 bg-amber-500/12 px-2 py-1 text-xs font-semibold text-amber-200 hover:bg-amber-500/25 disabled:opacity-40" {...desktopOnly}
                   >
                     <Sparkles className="h-3.5 w-3.5" />
                     Auto-Detect
@@ -785,7 +786,7 @@ export function RegexBuilderPanel() {
                   </button>
                   <button
                     onClick={() => void importStashSnapshotFile()}
-                    className="inline-flex items-center gap-1 rounded-md border border-zinc-700 bg-obsidian-900 px-2 py-1 text-xs text-zinc-300"
+                    className="inline-flex items-center gap-1 rounded-md border border-zinc-700 bg-obsidian-900 px-2 py-1 text-xs text-zinc-300" {...desktopOnly}
                   >
                     <FolderOpen className="h-3.5 w-3.5" />
                     JSON

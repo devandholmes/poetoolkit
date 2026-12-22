@@ -1,3 +1,4 @@
+import { desktopOnly } from '../desktopOnly.js';
 import { useEffect, useState } from 'react';
 import {
   ArrowDownToLine,
@@ -182,7 +183,7 @@ function PobSettingsTab({
             type="button"
             disabled={isBusy}
             onClick={() => void pobCheckRuntimeUpdate()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/25 disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/25 disabled:opacity-50" {...desktopOnly}
           >
             {pobRuntimeStatus.updateStatus === 'checking' ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -203,7 +204,7 @@ function PobSettingsTab({
               type="button"
               disabled={isBusy}
               onClick={() => void pobInstallRuntimeUpdate()}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-1.5 text-[11px] font-bold text-obsidian-950 hover:bg-emerald-400 disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-1.5 text-[11px] font-bold text-obsidian-950 hover:bg-emerald-400 disabled:opacity-50" {...desktopOnly}
             >
               {pobRuntimeStatus.updateStatus === 'downloading' ||
               pobRuntimeStatus.updateStatus === 'verifying-smoke' ? (
@@ -331,7 +332,7 @@ function PobSettingsTab({
                       setRollingBackVersion(ver.version);
                       void pobRollbackRuntime(ver.version).finally(() => setRollingBackVersion(null));
                     }}
-                    className="inline-flex items-center gap-1 rounded border border-amber-500/40 bg-amber-500/12 px-2 py-0.5 text-[10px] font-semibold text-amber-200 hover:bg-amber-500/25 disabled:opacity-50"
+                    className="inline-flex items-center gap-1 rounded border border-amber-500/40 bg-amber-500/12 px-2 py-0.5 text-[10px] font-semibold text-amber-200 hover:bg-amber-500/25 disabled:opacity-50" {...desktopOnly}
                   >
                     {rollingBackVersion === ver.version && <Loader2 className="h-3 w-3 animate-spin" />}
                     {rollingBackVersion === ver.version ? 'Switching...' : 'Activate / Rollback'}
@@ -539,7 +540,7 @@ function PobSettingsTab({
                 }
               })
             }
-            className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-obsidian-950 px-2 py-1 text-[10px] font-semibold text-zinc-200 hover:border-sky-500/50 hover:text-sky-200"
+            className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-obsidian-950 px-2 py-1 text-[10px] font-semibold text-zinc-200 hover:border-sky-500/50 hover:text-sky-200" {...desktopOnly}
           >
             <FolderOpen className="h-3 w-3" />
             Open Folder
@@ -600,7 +601,7 @@ function PobSettingsTab({
                   }
                 })
               }
-              className="rounded-lg border border-sky-500/40 bg-sky-500/12 px-2.5 py-1 text-[10px] font-semibold text-sky-200 hover:bg-sky-500/22"
+              className="rounded-lg border border-sky-500/40 bg-sky-500/12 px-2.5 py-1 text-[10px] font-semibold text-sky-200 hover:bg-sky-500/22" {...desktopOnly}
             >
               Browse...
             </button>

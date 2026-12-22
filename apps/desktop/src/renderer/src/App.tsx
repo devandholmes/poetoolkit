@@ -353,14 +353,16 @@ function AppShell({ enabledPlugins }: { enabledPlugins: typeof RENDERER_PLUGINS 
               <button
                 onClick={() => void window.poetoolkit.minimizeWindow()}
                 className="rounded-md p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
-                title="Minimize"
+                disabled={import.meta.env.MODE === 'browser-demo'}
+                title={import.meta.env.MODE === 'browser-demo' ? 'Minimize requires Electron' : 'Minimize'}
               >
                 <Minus className="h-3.5 w-3.5" />
               </button>
               <button
                 onClick={() => void window.poetoolkit.closeApp()}
                 className="rounded-md p-1 text-zinc-400 hover:bg-red-500/20 hover:text-red-300"
-                title="Quit"
+                disabled={import.meta.env.MODE === 'browser-demo'}
+                title={import.meta.env.MODE === 'browser-demo' ? 'Quit requires Electron' : 'Quit'}
               >
                 <X className="h-3.5 w-3.5" />
               </button>

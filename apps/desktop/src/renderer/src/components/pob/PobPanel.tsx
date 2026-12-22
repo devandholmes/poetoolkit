@@ -1,3 +1,4 @@
+import { desktopOnly } from '../../desktopOnly.js';
 import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
@@ -399,7 +400,7 @@ export function PobPanel({ compactOverlay }: RendererPluginPanelProps) {
                   ? `Export all ${pobActiveBuild.treeSpecs.length} stages as .build files directly into PoE 2's BuildPlanner folder`
                   : "Export this build as a .build file directly into PoE 2's BuildPlanner folder"
               }
-              className="inline-flex items-center gap-1 rounded-lg border border-sky-500/45 bg-sky-500/15 px-2 py-1 text-[11px] font-semibold text-sky-200 hover:bg-sky-500/25 disabled:opacity-50"
+              className="inline-flex items-center gap-1 rounded-lg border border-sky-500/45 bg-sky-500/15 px-2 py-1 text-[11px] font-semibold text-sky-200 hover:bg-sky-500/25 disabled:opacity-50" {...desktopOnly}
             >
               <FolderSync className="h-3 w-3" />
               {pobActiveBuild.treeSpecs.length > 1
@@ -429,7 +430,7 @@ export function PobPanel({ compactOverlay }: RendererPluginPanelProps) {
                         specIndex: pobActiveBuild.activeSpecIndex,
                       });
                     }}
-                    className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-[11px] font-semibold text-sky-200 hover:bg-obsidian-850"
+                    className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-[11px] font-semibold text-sky-200 hover:bg-obsidian-850" {...desktopOnly}
                   >
                     <FolderSync className="h-3.5 w-3.5 shrink-0 text-sky-400" />
                     <span className="truncate">
@@ -446,7 +447,7 @@ export function PobPanel({ compactOverlay }: RendererPluginPanelProps) {
                           allSpecs: true,
                         });
                       }}
-                      className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-[11px] font-semibold text-sky-200 hover:bg-obsidian-850"
+                      className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-[11px] font-semibold text-sky-200 hover:bg-obsidian-850" {...desktopOnly}
                     >
                       <Layers className="h-3.5 w-3.5 shrink-0 text-sky-400" />
                       Sync All {pobActiveBuild.treeSpecs.length} Stages to Game
@@ -460,7 +461,7 @@ export function PobPanel({ compactOverlay }: RendererPluginPanelProps) {
                         specIndex: pobActiveBuild.activeSpecIndex,
                       });
                     }}
-                    className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-[11px] text-zinc-200 hover:bg-obsidian-850"
+                    className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-[11px] text-zinc-200 hover:bg-obsidian-850" {...desktopOnly}
                   >
                     <FileJson className="h-3 w-3 shrink-0 text-sky-400" />
                     Save .build File...
@@ -509,7 +510,7 @@ export function PobPanel({ compactOverlay }: RendererPluginPanelProps) {
                       setShowExportMenu(false);
                       void pobExportBuildFile(pobActiveBuild.id);
                     }}
-                    className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-[11px] text-zinc-200 hover:bg-obsidian-850"
+                    className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-[11px] text-zinc-200 hover:bg-obsidian-850" {...desktopOnly}
                   >
                     <FileUp className="h-3 w-3 shrink-0 text-zinc-400" />
                     Save .xml File...
@@ -520,7 +521,7 @@ export function PobPanel({ compactOverlay }: RendererPluginPanelProps) {
                       setShowExportMenu(false);
                       void pobExportBuild(pobActiveBuild.id, 'pobbin');
                     }}
-                    className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-[11px] text-emerald-200 hover:bg-obsidian-850"
+                    className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-[11px] text-emerald-200 hover:bg-obsidian-850" {...desktopOnly}
                   >
                     <Share2 className="h-3 w-3 shrink-0 text-emerald-400" />
                     Upload to pobb.in
@@ -583,7 +584,7 @@ export function PobPanel({ compactOverlay }: RendererPluginPanelProps) {
             type="button"
             onClick={() => setPobTreeOverlayOpen(true)}
             className="inline-flex items-center gap-1 rounded-lg border border-sky-500/40 bg-sky-500/15 px-2 py-1 text-[11px] font-semibold text-sky-200 hover:bg-sky-500/25"
-            title="Launch full-viewport translucent Passive Tree Overlay (Ctrl+Shift+T)"
+            title="Launch full-viewport translucent Passive Tree Overlay (Ctrl+Shift+T)" {...desktopOnly}
           >
             <Maximize2 className="h-3 w-3" />
             Tree Overlay
@@ -604,7 +605,7 @@ export function PobPanel({ compactOverlay }: RendererPluginPanelProps) {
                 onClick={() =>
                   void pobImportInGameBuildFile().then((ok) => ok && setShowImportBox(false))
                 }
-                className="inline-flex items-center gap-1 rounded-lg border border-sky-500/40 bg-sky-500/12 px-2 py-1 text-[10px] font-semibold text-sky-200 hover:bg-sky-500/22"
+                className="inline-flex items-center gap-1 rounded-lg border border-sky-500/40 bg-sky-500/12 px-2 py-1 text-[10px] font-semibold text-sky-200 hover:bg-sky-500/22" {...desktopOnly}
               >
                 <FileJson className="h-3 w-3" />
                 Open .build File
@@ -612,7 +613,7 @@ export function PobPanel({ compactOverlay }: RendererPluginPanelProps) {
               <button
                 type="button"
                 onClick={() => void pobImportBuildFile().then((ok) => ok && setShowImportBox(false))}
-                className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-obsidian-950 px-2 py-1 text-[10px] text-zinc-200 hover:border-amber-500/50"
+                className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-obsidian-950 px-2 py-1 text-[10px] text-zinc-200 hover:border-amber-500/50" {...desktopOnly}
               >
                 <FileUp className="h-3 w-3" />
                 Open .xml File
@@ -698,9 +699,9 @@ export function PobPanel({ compactOverlay }: RendererPluginPanelProps) {
             Built-In Path of Building (PoE 2)
           </h3>
           <p className="mt-1 max-w-md text-xs text-zinc-400">
-            Import any PoB 2 share code, XML, or <span className="font-mono text-amber-300">pobb.in</span>{' '}
+            {desktopOnly.disabled ? 'Create a build or import XML or a share code. Demo estimates use level and skill group count.' : <>Import any PoB 2 share code, XML, or <span className="font-mono text-amber-300">pobb.in</span>{' '}
             link — or create a fresh build and assemble it from in-game copied items (Ctrl+C).
-            Calculations run directly on upstream PathOfBuilding-PoE2 Lua scripts.
+            Calculations run directly on upstream PathOfBuilding-PoE2 Lua scripts.</>}
           </p>
           <div className="mt-4 flex flex-wrap justify-center gap-2">
             <button
@@ -882,7 +883,7 @@ export function PobPanel({ compactOverlay }: RendererPluginPanelProps) {
                         specIndex: pobActiveBuild.activeSpecIndex,
                       })
                     }
-                    className="rounded border border-sky-500/40 bg-sky-500/12 px-1.5 py-0.5 text-[10px] font-semibold text-sky-200 hover:bg-sky-500/25 disabled:opacity-50"
+                    className="rounded border border-sky-500/40 bg-sky-500/12 px-1.5 py-0.5 text-[10px] font-semibold text-sky-200 hover:bg-sky-500/25 disabled:opacity-50" {...desktopOnly}
                   >
                     Sync Stage
                   </button>
@@ -930,7 +931,7 @@ export function PobPanel({ compactOverlay }: RendererPluginPanelProps) {
                       type="button"
                       disabled={pobBusy}
                       onClick={() => void pobEquipClipboardItem()}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/45 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-50"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/45 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-50" {...desktopOnly}
                     >
                       <ClipboardPaste className="h-3.5 w-3.5" />
                       Equip Copied Item (Auto-Slot)
@@ -1102,7 +1103,7 @@ export function PobPanel({ compactOverlay }: RendererPluginPanelProps) {
                               type="button"
                               onClick={() => void pobEquipClipboardItem(slot)}
                               title={`Equip clipboard item directly into ${slot}`}
-                              className="rounded-md border border-zinc-700 bg-obsidian-950 px-1.5 py-1 text-[10px] text-zinc-300 hover:border-emerald-500/50 hover:text-emerald-200"
+                              className="rounded-md border border-zinc-700 bg-obsidian-950 px-1.5 py-1 text-[10px] text-zinc-300 hover:border-emerald-500/50 hover:text-emerald-200" {...desktopOnly}
                             >
                               Clip
                             </button>
@@ -1153,7 +1154,7 @@ export function PobPanel({ compactOverlay }: RendererPluginPanelProps) {
                     <button
                       type="button"
                       onClick={() => setPobTreeOverlayOpen(true)}
-                      className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-sky-500/40 bg-sky-500/15 px-2 py-1 text-[10px] font-semibold text-sky-200 hover:bg-sky-500/25"
+                      className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-sky-500/40 bg-sky-500/15 px-2 py-1 text-[10px] font-semibold text-sky-200 hover:bg-sky-500/25" {...desktopOnly}
                     >
                       <Layers className="h-3 w-3" />
                       Full Overlay
@@ -1546,7 +1547,7 @@ export function PobPanel({ compactOverlay }: RendererPluginPanelProps) {
                                   snapshotId: snap.id,
                                 })
                               }
-                              className="rounded border border-sky-500/40 bg-sky-500/12 px-2 py-0.5 text-[10px] font-semibold text-sky-200 hover:bg-sky-500/25 disabled:opacity-50"
+                              className="rounded border border-sky-500/40 bg-sky-500/12 px-2 py-0.5 text-[10px] font-semibold text-sky-200 hover:bg-sky-500/25 disabled:opacity-50" {...desktopOnly}
                             >
                               Sync .build
                             </button>
